@@ -7,7 +7,7 @@
    The page talks only to Microsoft: the sign-in service and OneDrive (Microsoft Graph), with the single
    permission "read files".  It has no server of its own. */
 
-const BUILD = "0.4.1";                          // also in version.json and in index.html's ?v= (see CLAUDE.md)
+const BUILD = "0.4.2";                          // also in version.json and in index.html's ?v= (see CLAUDE.md)
 const VERSION = BUILD + " (stage 5)";
 const CFG = Object.assign({ clientId: "", catalogueFolder: "PhotoManager/Shared", catalogueFile: "viewer_catalogue.json.gz" },
   window.PV_CONFIG || {});
