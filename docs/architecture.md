@@ -1,13 +1,13 @@
 # Photo Viewer – how it is built
 
-**Applies to:** version 0.3.2 (stage 3), November 2026.
+**Applies to:** version 0.4.0 (stage 5, the slideshow), November 2026.
 **What it must do:** section 2.11 of `docs/caption_spec.md` in the private repository `NickM64/PhotoManagerPrototype`. That specification is the authority; this document explains the code.
 
 ## 1. The pieces
 
 | Piece | Where | Notes |
 | --- | --- | --- |
-| The page | `index.html` | Markup and all styles. Five screens (`signin`, `albums`, `grid`, `filter`, `settings`) and the photo overlay (`photo`). Light and dark follow the device. |
+| The page | `index.html` | Markup and all styles. Six screens (`signin`, `albums`, `grid`, `filter`, `settings`, `slides`), the photo overlay (`photo`) and the slideshow overlay (`show`). Light and dark follow the device. |
 | The viewer | `app.js` | Plain JavaScript, no libraries, no build step. |
 | Version | `version.json` | The viewer's version, read past every cache to offer updates (section 6a). Must match `BUILD` in `app.js` and the `?v=` in `index.html`. |
 | Settings | `config.js` | `clientId` (the Microsoft registration) and `catalogueFolder` (the OneDrive folder holding `viewer_catalogue.json.gz`). Neither is a secret. |
@@ -52,6 +52,7 @@ Each request to OneDrive costs about half a second whatever its size (trial, 13 
 - `go(state)` pushes a history entry and `render(state)` draws it, so the phone's Back gesture works. State is `{ v, album, photo, fromGrid }`; `album` is an album number, `"all"` or `"filter"`. Moving between photos replaces the entry, so one Back returns to the grid.
 - **Grid** (`grid`): cells are added 240 at a time as the end comes near (`addChunk`); an `IntersectionObserver` asks for each picture.
 - **Photo** (`photo`): the small picture is shown blurred until the Large file arrives; the next photo is fetched ahead. Swipe, arrow keys, tap to hide the text. Enlarging uses the browser's own pinch; swipes are ignored while enlarged. A video is a `<video>` element with the device's controls.
+- **Play** on the grid bar (`gridPlay`) and on the Photo screen (`photoPlay`) opens the Slideshow screen (section 5b).
 - **Settings** (`drawSettings`): the *Show caption*, *Show place* and *Show date* switches (`SHOW`, used by `photo.show`; the stars are always shown), catalogue details, *Check for new information now*, *Sign out*, and the picture address test.
 
 ## 5a. The Filter (spec 2.11.5)
@@ -64,6 +65,20 @@ Each request to OneDrive costs about half a second whatever its size (trial, 13 
 - **Where it shows:** the Filter's photos are a list of their own, `{ v: "grid", album: "filter" }`. Opening an album from the Albums screen is never filtered. While a choice is made, the Albums screen has a *Filter* line under *All photos* with the summary and count (`drawFilterRow`).
 - **Back:** Albums > Filter > results is three history entries. The *Filter* button above the results opens the Filter screen with `fromGrid`, and *Show* then goes back one entry instead of adding one, so Back from the results always leads to the Filter screen and then Albums.
 
+## 5b. The slideshow (spec 2.11.11)
+
+- **The choices** are one object, `SLIDES` (`time`, `transition`, `order`, `rating`, `captions`, `videos`, `repeat`), kept as `pv_slides`. Defaults: 5 s, Fade, as listed, 4 stars or more, captions on, videos skipped, no repeat.
+- **`slideSet(key, from, opts)`** makes the slideshow's list from the grid's list (`listFor(key)`): photos with at least the rating, and videos only when they are to be played. `from` is a position in the grid's list (from the Photo screen); the slideshow starts at the first kept photo at or after it.
+- **The Slideshow screen** (`slidesForm`, state `{ v: "slides", album, photo }`) shows the count with `countText` and greys *Start* when nothing is kept.
+- **Start** (`slideshow.begin`) **replaces** the Slideshow screen's history entry with `{ v: "show", album, photo }`, so one Back (or *Close*, or Esc) returns to the grid, or to the Photo screen when it was started there. `render` stops the slideshow for any other state, and `takeReturn` puts the grid (or the Photo screen) at the photo last shown. A `show` state met after a reload, Forward, or a new photo list (`slideshow.cat !== CAT`) becomes the grid.
+- **One photo** (`slideshow.show(k, dir)`): fetches the Large file through `fullAddress` (`load`, which waits for the picture to load and decode), and moves on only once it is ready; the spinner shows after 2 s. A photo that fails is passed over (`skips` stops a loop when none can be shown). The next 3 (and the previous one) are kept ready (`fetchAhead`); older ones are dropped. A ready picture is shown with `cloneNode`, so the same photo can be on screen twice during a repeat.
+- **Transitions** use the Web Animations API: Fade (1 s), Slide (0.65 s, the other way when going back), Pan & zoom (a fade plus a slow `transform` animation on the picture, from `PAN_ZOOM`, lasting the photo's time plus both fades; paused with the slideshow), None. With *Reduce Motion* on, Slide and Pan & zoom become Fade.
+- **Time** starts when the transition has finished (`run`). Pausing keeps what is left (`remain`). A long caption adds 1 s for every 5 words over 10, at most 6 s, when captions are shown (`timeFor`).
+- **Captions** (`info`) use the `SHOW` switches and fade in 0.3 s after the photo; no stars. **Title cards** (`card`) show the album's `name`, and its year when the name does not hold it, when the album differs from the previous photo's, in the listed order only. Hidden while the controls are on screen.
+- **Videos** (when played) are a `<video>` with no time limit; `ended` moves on. If the phone refuses sound, it plays muted and *Sound on* is offered (`startVideo`).
+- **Controls:** a tap toggles them (`controls`, 3 s, kept while paused); swipe, Space, arrows, Esc. At the end without Repeat, the *End of slideshow* panel offers *Play again* (`again`) and *Close*. Repeat in Shuffle shuffles again (`reshuffle`), never starting with the photo just shown.
+- **Screen awake:** `navigator.wakeLock.request("screen")` while open, asked again when the viewer comes back to the screen; released on close. Leaving the screen pauses the slideshow.
+
 ## 6. What is kept on the device
 
 | Key | Where | What |
@@ -74,9 +89,10 @@ Each request to OneDrive costs about half a second whatever its size (trial, 13 
 | `pv_addrtest` | localStorage | The picture address test (section 7) |
 | `pv_filter` | localStorage | The Filter choices |
 | `pv_show` | localStorage | The caption / place / date switches |
+| `pv_slides` | localStorage | The slideshow choices |
 | `pv_verifier`, `pv_state`, `pv_quiet`, `pv_quiet_tried` | sessionStorage | One sign-in in progress |
 
-*Sign out* removes the sign-in, the catalogue, the Filter choices and the switches. Every storage call is wrapped, so the viewer still works when storage is unavailable.
+*Sign out* removes the sign-in, the catalogue, the Filter choices, the switches and the slideshow choices. Every storage call is wrapped, so the viewer still works when storage is unavailable.
 
 ## 6a. Getting a new version onto the phone
 
@@ -92,11 +108,12 @@ Found in use (14 November 2026): after a merge, an iPhone's home-screen icon kep
 - **The 24-hour sign-in: found in use (14 November 2026).** After 24 hours the viewer asks for the account to be confirmed and does not ask for the password. That is acceptable and nothing more is planned.
 - **The Filter on the full collection.** The automatic checks use 634 photos. With a made-up list of 50,000 photos on a laptop, the first Search took about 80 ms and later counts about 25 ms, so the count should follow the typing on a phone; to be checked there.
 - **How long a small-picture address stays valid.** Settings shows the result of `addressTest`. If it is hours, addresses can be kept between visits so an album reopens at once.
+- **The slideshow on a phone.** Whether the screen stays awake from the home-screen icon (iOS 18.4 or later), how smooth Pan & zoom is, and whether videos in a slideshow play with sound or need the *Sound on* button. The automatic checks run in Chromium, not Safari.
 - **Videos on a phone.** Playing straight from OneDrive's download address has only been checked against the stand-in.
 
 ## 8. Checks
 
-`node test/run.js [light|dark] [folder for screenshots]` needs Node.js with Playwright. It serves the repository's files itself and answers every Microsoft address from the script, with a made-up catalogue of 634 photos in four albums. It covers sign-in, renewal, the 24-hour path, albums, grid, scrolling, photo, swipe, video, missing files, every Filter choice, the Filter's results and history, the Settings switches and sign out. It cannot show how real OneDrive or a real phone behaves; that is tested by hand after each merge.
+`node test/run.js [light|dark] [folder for screenshots]` needs Node.js with Playwright. It serves the repository's files itself and answers every Microsoft address from the script, with a made-up catalogue of 634 photos in four albums. It covers sign-in, renewal, the 24-hour path, albums, grid, scrolling, photo, swipe, video, missing files, every Filter choice, the Filter's results and history, the Settings switches, the slideshow (choices and count, starting from the grid and from a photo, moving on by itself, pausing, keys, tap for controls, Back to the photo last shown, the end, a missing photo, title cards, shuffle, pan and zoom, a new photo list) and sign out. It cannot show how real OneDrive or a real phone behaves; that is tested by hand after each merge.
 
 ## 9. Stages (spec 2.11.10)
 
@@ -106,3 +123,4 @@ Found in use (14 November 2026): after a merge, an iPhone's home-screen icon kep
 | 2 | Sign-in, catalogue, Albums, Grid, Photo; videos play | Done (PR #1) |
 | 3 | Filter, and the caption / place / date switches in Settings | Done (PR #3) |
 | 4 | Anything found in use; keeping addresses between visits if section 7 allows | Next |
+| 5 | Slideshow (spec 2.11.11, v69) | Built, to be tested on the phone |
