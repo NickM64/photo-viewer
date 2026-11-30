@@ -7,7 +7,7 @@
    The page talks only to Microsoft: the sign-in service and OneDrive (Microsoft Graph), with the single
    permission "read files".  It has no server of its own. */
 
-const BUILD = "0.4.0";                          // also in version.json and in index.html's ?v= (see CLAUDE.md)
+const BUILD = "0.4.1";                          // also in version.json and in index.html's ?v= (see CLAUDE.md)
 const VERSION = BUILD + " (stage 5)";
 const CFG = Object.assign({ clientId: "", catalogueFolder: "PhotoManager/Shared", catalogueFile: "viewer_catalogue.json.gz" },
   window.PV_CONFIG || {});
@@ -837,6 +837,117 @@ function dateText(p) {
   return p[CAT.col.date_text] || "";
 }
 
+// ---- The caption lines (spec 2.11.4 and 2.11.4.1)
+/* Home is the commonest State and Country in the photo list; it is worked out once for each list. */
+function homePlace() {
+  if (CAT.home !== undefined) return CAT.home;
+  const col = CAT.col, seen = new Map();
+  let best = null, most = 0;
+  for (const p of CAT.data.photos) {
+    if (!p[col.country]) continue;
+    const key = (p[col.state] || "") + "\u0001" + p[col.country];
+    const n = (seen.get(key) || 0) + 1;
+    seen.set(key, n);
+    if (n > most) { most = n; best = key; }
+  }
+  CAT.home = best ? { state: best.split("\u0001")[0], country: best.split("\u0001")[1] } : null;
+  return CAT.home;
+}
+/* The place, made short: Site (or City) alone at home, with the State elsewhere in the home country,
+   with the Country abroad; the State or Country alone when there is neither Site nor City. */
+function placeText(p) {
+  const col = CAT.col, home = homePlace();
+  const name = p[col.site] || p[col.city] || "", state = p[col.state] || "", country = p[col.country] || "";
+  let parts;
+  if (home && country === home.country) parts = !state || state === home.state ? [name || state || country] : [name, state];
+  else parts = [name, country || state];
+  return parts.filter(Boolean).join(", ");
+}
+function capLines(p, stars) {
+  const col = CAT.col, out = [];
+  if (SHOW.caption && p[col.caption]) out.push(el("p", "cap", p[col.caption]));
+  const place = placeText(p);
+  if (SHOW.place && place) out.push(el("p", "meta", place));
+  const date = dateText(p);
+  if (SHOW.date && date) out.push(el("p", "meta", date));
+  if (stars && p[col.rating] > 0) { const s = el("p", "stars", "★".repeat(p[col.rating])); s.setAttribute("aria-label", p[col.rating] + " stars"); out.push(s); }
+  return out;
+}
+
+/* Where the lines go.  plan() looks at the screen, the photo's shape (width / height; 0 when not known) and the
+   height the lines would take beneath the photo; setArea() moves the photo's box, setInfo() places the lines. */
+const capLayout = {
+  safe() {
+    const s = getComputedStyle($("safeProbe")), n = (v) => parseFloat(v) || 0;
+    return { top: n(s.paddingTop), right: n(s.paddingRight), bottom: n(s.paddingBottom), left: n(s.paddingLeft) };
+  },
+  wrap(lines) { const t = el("div", "txt"); t.append(...lines); return t; },
+  measure(box, info, lines) {                         // the height of the lines laid out beneath the photo
+    const m = el("div", "capinfo");
+    m.dataset.cap = "below";
+    m.style.visibility = "hidden";
+    m.append(this.wrap(lines.map((n) => n.cloneNode(true))));
+    box.append(m);
+    const h = m.offsetHeight;
+    m.remove();
+    return h;
+  },
+  plan(box, info, lines, aspect, top) {
+    const W = box.clientWidth, H = box.clientHeight;
+    if (!lines.length || !(aspect > 0) || !W || !H) return { mode: "over" };
+    if (H >= W) {                                     // phone upright
+      const below = this.measure(box, info, lines);
+      return W / aspect <= H - top - below ? { mode: "below", top, bottom: below } : { mode: "over" };
+    }
+    const safe = this.safe();                         // phone on its side
+    const gap = (W - Math.min(W, H * aspect)) / 2, width = Math.floor(gap - safe.left - 24);
+    if (width >= 150) return { mode: "side", left: Math.round(safe.left + 12), width };
+    return { mode: aspect < 1 ? "box" : "line" };
+  },
+  setArea(area, plan) {
+    area.style.top = plan.mode === "below" ? plan.top + "px" : "";
+    area.style.bottom = plan.mode === "below" ? plan.bottom + "px" : "";
+  },
+  setInfo(info, plan, lines) {
+    info.dataset.cap = plan.mode;
+    info.style.left = plan.mode === "side" ? plan.left + "px" : "";
+    info.style.width = plan.mode === "side" ? plan.width + "px" : "";
+    info.replaceChildren(...(lines.length ? [this.wrap(lines)] : []));
+  },
+};
+
+/* Turning an iPhone with the viewer on its home screen can leave the page out of line with the screen, so that
+   taps land below the buttons drawn (a known iOS fault with fixed layers).  After every turn the page is put back
+   at the top, and nudged so that iOS lines up where taps go again.  Settings shows a temporary line about it. */
+const screenFix = {
+  turns: 0, outOfLine: 0, largest: 0, landscape: window.innerWidth > window.innerHeight,
+  zoomed() { return !!(window.visualViewport && window.visualViewport.scale > 1.01); },
+  offset() {
+    const v = window.visualViewport;
+    return Math.round((window.scrollY || document.documentElement.scrollTop || 0) + (v ? v.offsetTop : 0));
+  },
+  run(nudge) {
+    if (this.zoomed()) return;
+    const off = this.offset();
+    if (off) { this.outOfLine++; this.largest = Math.max(this.largest, Math.abs(off)); }
+    if (off || window.scrollX) { window.scrollTo(0, 0); document.documentElement.scrollTop = 0; document.body.scrollTop = 0; }
+    if (nudge) { window.scrollTo(0, 1); requestAnimationFrame(() => window.scrollTo(0, 0)); }
+  },
+  changed() {
+    const landscape = window.innerWidth > window.innerHeight;
+    const turned = landscape !== this.landscape;
+    if (turned) { this.landscape = landscape; this.turns++; }
+    this.run(false);
+    setTimeout(() => this.run(turned), 150);
+    setTimeout(() => this.run(false), 600);
+  },
+  text() {
+    const off = this.zoomed() ? 0 : this.offset();
+    return (off ? "Out of line by " + off + " px now" : "In line") + ". Turned " + this.turns + (this.turns === 1 ? " time" : " times") +
+      (this.outOfLine ? "; put back " + this.outOfLine + (this.outOfLine === 1 ? " time" : " times") + ", by up to " + this.largest + " px" : "; never out of line") + ".";
+  },
+};
+
 // ---- one photo
 const photo = {
   pos: -1, isOpen: false, ticket: 0,
@@ -869,14 +980,9 @@ const photo = {
     $("prevBtn").hidden = pos === 0;
     $("nextBtn").hidden = pos === grid.list.length - 1;
 
-    const info = $("photoInfo");
-    info.replaceChildren();
-    if (SHOW.caption && p[col.caption]) info.append(el("p", "cap", p[col.caption]));
-    const place = [p[col.site], p[col.city], p[col.state], p[col.country]].filter(Boolean).join(", ");
-    if (SHOW.place && place) info.append(el("p", "meta", place));
-    const date = dateText(p);
-    if (SHOW.date && date) info.append(el("p", "meta", date));
-    if (p[col.rating] > 0) { const s = el("p", "stars", "★".repeat(p[col.rating])); s.setAttribute("aria-label", p[col.rating] + " stars"); info.append(s); }
+    this.lines = capLines(p, true);
+    this.aspect = 0;
+    this.layout();
 
     const stage = $("stage");
     stage.replaceChildren();
@@ -884,6 +990,7 @@ const photo = {
     if (small && !isVideo) {                      // the small picture straight away, the Large file over it when it arrives
       const blur = el("img", "blur");
       blur.alt = "";
+      blur.onload = () => { if (ticket === this.ticket) this.shape(blur); };
       blur.src = small;
       stage.append(blur);
     } else if (!isVideo) {
@@ -901,7 +1008,7 @@ const photo = {
       }
       const img = el("img");
       img.alt = p[col.caption] || p[col.file];
-      img.onload = () => { if (ticket === this.ticket) stage.replaceChildren(img); };
+      img.onload = () => { if (ticket === this.ticket) { stage.replaceChildren(img); this.shape(img); } };
       img.onerror = () => { if (ticket === this.ticket) stage.replaceChildren(el("p", "msg", "This photo could not be shown.")); };
       img.src = url;
     }).catch((e) => {
@@ -910,6 +1017,24 @@ const photo = {
       if (e instanceof SignInNeeded) onLoadError(e);
     });
     this.fetchAhead(pos + 1);
+  },
+
+  /* Places the photo and its lines (spec 2.11.4.1); again when the photo's shape is known and when the phone turns. */
+  layout() {
+    if (!this.isOpen) return;
+    const info = $("photoInfo");
+    if ($("photo").classList.contains("video")) {   // a video keeps its lines beneath it
+      capLayout.setArea($("stage"), { mode: "over" });
+      capLayout.setInfo(info, { mode: "video" }, this.lines || []);
+      return;
+    }
+    const plan = capLayout.plan($("photo"), info, this.lines || [], this.aspect, $("photoTop").offsetHeight);
+    capLayout.setArea($("stage"), plan);
+    capLayout.setInfo(info, plan, this.lines || []);
+  },
+  shape(img) {
+    const a = img.naturalWidth / img.naturalHeight;
+    if (a > 0 && Math.abs(a - this.aspect) > 0.02) { this.aspect = a; this.layout(); }
   },
 
   fetchAhead(pos) {                               // so that the next swipe is quick
@@ -958,7 +1083,7 @@ const photo = {
 // ---------------------------------------------------------------- the slideshow (spec 2.11.11)
 /* The choices are kept on the device.  The slideshow plays a list made from the grid's list: the photos with at
    least the chosen rating, and the videos only when they are to be played. */
-const NO_SLIDES = { time: 5, transition: "fade", order: "list", rating: 4, captions: true, videos: "skip", repeat: false };
+const NO_SLIDES = { time: 5, transition: "fade", pan: "medium", order: "list", rating: 4, captions: true, videos: "skip", repeat: false };
 function readSlides() {
   let kept = null;
   try { kept = JSON.parse(store.get("pv_slides") || "null"); } catch (e) { kept = null; }
@@ -996,12 +1121,13 @@ const slidesForm = {
     this.state = state;
     const f = SLIDES;
     $("sTime").value = String(f.time); $("sTransition").value = f.transition; $("sOrder").value = f.order;
+    $("sPan").value = f.pan; $("sPanRow").hidden = f.transition !== "kenburns";
     $("sRating").value = String(f.rating); $("sVideos").value = f.videos;
     $("sCaptions").checked = !!f.captions; $("sRepeat").checked = !!f.repeat;
     this.count();
   },
   read() {
-    return { time: Number($("sTime").value) || 5, transition: $("sTransition").value, order: $("sOrder").value,
+    return { time: Number($("sTime").value) || 5, transition: $("sTransition").value, pan: $("sPan").value, order: $("sOrder").value,
       rating: Number($("sRating").value) || 0, videos: $("sVideos").value, captions: $("sCaptions").checked, repeat: $("sRepeat").checked };
   },
   count() {
@@ -1013,21 +1139,32 @@ const slidesForm = {
   },
 };
 (function slidesControls() {
-  const changed = () => { SLIDES = slidesForm.read(); store.set("pv_slides", JSON.stringify(SLIDES)); slidesForm.count(); };
-  for (const id of ["sTime", "sTransition", "sOrder", "sRating", "sVideos", "sCaptions", "sRepeat"]) $(id).addEventListener("change", changed);
+  const changed = () => {
+    SLIDES = slidesForm.read(); store.set("pv_slides", JSON.stringify(SLIDES));
+    $("sPanRow").hidden = SLIDES.transition !== "kenburns";
+    slidesForm.count();
+  };
+  for (const id of ["sTime", "sTransition", "sPan", "sOrder", "sRating", "sVideos", "sCaptions", "sRepeat"]) $(id).addEventListener("change", changed);
   $("slidesForm").addEventListener("submit", (e) => e.preventDefault());
   $("slidesStart").addEventListener("click", () => { if (slidesForm.state) slideshow.begin(slidesForm.state.album, slidesForm.state.photo); });
   $("gridPlay").addEventListener("click", () => go({ v: "slides", album: grid.key, photo: null }));
 })();
 
 const FADE_MS = 1000, SLIDE_MS = 650, CARD_MS = 3000, CONTROLS_MS = 3000, WAIT_MS = 2000, AHEAD = 3;
-const PAN_ZOOM = [                                  // start and end of the slow pan and zoom, one after another
-  ["scale(1) translate(0, 0)", "scale(1.12) translate(-2%, -1.5%)"],
-  ["scale(1.12) translate(2%, 1.5%)", "scale(1.01) translate(0, 0)"],
-  ["scale(1.07) translate(-2.5%, 0)", "scale(1.12) translate(2.5%, 0)"],
-  ["scale(1) translate(0, 0)", "scale(1.12) translate(2%, -2%)"],
-  ["scale(1.12) translate(-2%, 2%)", "scale(1.02) translate(0, 0)"],
-];
+/* The slow pan and zoom: how far (zoom, drift in %) for each Amount, and five ways that follow one another. */
+const PAN_AMOUNT = { gentle: [0.12, 2], medium: [0.25, 4], strong: [0.40, 7] };
+function panZoom(k, amount) {
+  const [z, d] = PAN_AMOUNT[amount] || PAN_AMOUNT.medium;
+  const t = (zoom, x, y) => `scale(${(1 + zoom).toFixed(3)}) translate(${x.toFixed(2)}%, ${y.toFixed(2)}%)`;
+  const ways = [
+    [t(0, 0, 0), t(z, -d, -0.75 * d)],
+    [t(z, d, 0.75 * d), t(0.01, 0, 0)],
+    [t(0.58 * z, -1.25 * d, 0), t(z, 1.25 * d, 0)],
+    [t(0, 0, 0), t(z, d, -d)],
+    [t(z, -d, d), t(0.15 * z, 0, 0)],
+  ];
+  return ways[k % ways.length];
+}
 
 const slideshow = {
   isOpen: false, cat: null, key: null, from: null, opts: null, order: [], at: 0,
@@ -1082,6 +1219,7 @@ const slideshow = {
     for (const t of ["timer", "ctlTimer", "cardTimer", "infoTimer", "waitTimer"]) clearTimeout(this[t]);
     this.stopVideo();
     this.pan = null;
+    this.cur = null;
     this.ready.clear();
     const box = $("show");
     box.classList.add("off");
@@ -1187,6 +1325,11 @@ const slideshow = {
     }
     slide.append(media);
     this.stopVideo();
+    const lines = this.opts.captions ? capLines(p, false) : [];
+    const aspect = got.video ? 0 : got.img.naturalWidth / got.img.naturalHeight;
+    const plan = capLayout.plan($("show"), $("showInfo"), lines, aspect, capLayout.safe().top);
+    capLayout.setArea(slide, plan);
+    this.cur = { slide, lines, aspect, plan };
     stage.append(slide);
 
     $("showInfo").classList.remove("in");
@@ -1208,7 +1351,7 @@ const slideshow = {
     }
     this.pan = null;
     if (how === "kenburns" && !got.video) {
-      const [a, b] = PAN_ZOOM[k % PAN_ZOOM.length];
+      const [a, b] = panZoom(k, this.opts.pan);
       this.pan = media.animate([{ transform: a }, { transform: b }], { duration: shownFor + 2 * FADE_MS, easing: "linear", fill: "forwards" });
       if (this.paused) this.pan.pause();
     }
@@ -1216,23 +1359,24 @@ const slideshow = {
     if (ticket !== this.ticket) return;
     for (const o of old) o.remove();
 
-    this.infoTimer = setTimeout(() => { if (ticket === this.ticket) this.info(p); }, 300);
+    this.infoTimer = setTimeout(() => { if (ticket === this.ticket) this.info(); }, 300);
     if (got.video) { this.playVideo(media, ticket); return; }
     this.remain = shownFor;
     this.run();
   },
 
-  info(p) {
-    const box = $("showInfo"), col = CAT.col;
-    box.replaceChildren();
-    if (this.opts.captions) {
-      if (SHOW.caption && p[col.caption]) box.append(el("p", "cap", p[col.caption]));
-      const place = [p[col.site], p[col.city], p[col.state], p[col.country]].filter(Boolean).join(", ");
-      if (SHOW.place && place) box.append(el("p", "meta", place));
-      const date = dateText(p);
-      if (SHOW.date && date) box.append(el("p", "meta", date));
-    }
-    box.classList.add("in");
+  info() {                                          // the lines for the photo on screen, placed as in 2.11.4.1
+    const c = this.cur;
+    if (!c) return;
+    capLayout.setInfo($("showInfo"), c.plan, c.lines);
+    $("showInfo").classList.add("in");
+  },
+  relayout() {                                       // the phone was turned
+    const c = this.cur;
+    if (!this.isOpen || !c) return;
+    c.plan = capLayout.plan($("show"), $("showInfo"), c.lines, c.aspect, capLayout.safe().top);
+    capLayout.setArea(c.slide, c.plan);
+    if ($("showInfo").classList.contains("in")) capLayout.setInfo($("showInfo"), c.plan, c.lines);
   },
 
   card(album) {                                       // the album's name over the photo, for 3 seconds
@@ -1429,10 +1573,19 @@ function drawSettings() {
   const dev = $("deviceList");
   dev.replaceChildren();
   row(dev, "Viewer version", VERSION + (update.ready ? " (" + update.ready + " is ready)" : ""));
+  row(dev, "Screen alignment", screenFix.text());
   const test = row(dev, "Picture address test", "Checking…");
   addressTest.check().then((text) => { test.textContent = text; });
 }
 $("openSettings").addEventListener("click", () => go({ v: "settings" }));
+let relayoutTimer = 0;
+function screenChanged() {                          // the phone was turned, or the window resized
+  screenFix.changed();
+  clearTimeout(relayoutTimer);
+  relayoutTimer = setTimeout(() => { if (photo.isOpen) photo.layout(); slideshow.relayout(); }, 120);
+}
+window.addEventListener("resize", screenChanged);
+window.addEventListener("orientationchange", screenChanged);
 $("openFilter").addEventListener("click", () => go({ v: "filter" }));
 $("gridFilter").addEventListener("click", () => go({ v: "filter", fromGrid: true }));
 for (const [id, key] of [["showCaption", "caption"], ["showPlace", "place"], ["showDate", "date"]]) {

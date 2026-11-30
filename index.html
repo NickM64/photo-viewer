@@ -140,14 +140,32 @@
   }
   #photoTop button { border: 0; background: none; color: #fff; padding: 10px; min-height: 44px; min-width: 44px; }
   #photoTop .count { flex: 1; text-align: center; font-size: 0.9rem; color: #ddd; font-variant-numeric: tabular-nums; }
-  #photoInfo {
-    bottom: 0; padding: 30px max(16px, env(safe-area-inset-right)) calc(14px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
-    background: linear-gradient(rgba(0, 0, 0, 0), rgba(0, 0, 0, 0.78) 45%); pointer-events: none;
+
+  /* The caption lines, on the Photo screen and in the slideshow (spec 2.11.4.1).  data-cap says where they go:
+     below (under the photo, phone upright), over (over the photo's foot), line (one line, phone on its side),
+     side (in the black space beside a portrait photo), box (a narrow column over the photo), video (beneath a video). */
+  .capinfo {
+    position: absolute; left: 0; right: 0; bottom: 0; pointer-events: none;
+    padding: 12px max(16px, env(safe-area-inset-right)) calc(14px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
   }
-  #photoInfo p { max-width: 760px; margin: 0 auto; overflow-wrap: anywhere; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6); }
-  #photoInfo .cap { font-size: 1.05rem; }
-  #photoInfo .meta { color: #d8d8d4; font-size: 0.9rem; margin-top: 2px; }
-  #photoInfo .stars { color: #f3c64b; letter-spacing: 2px; margin-top: 2px; }
+  .capinfo .txt { max-width: 760px; margin: 0 auto; }
+  .capinfo p { overflow-wrap: anywhere; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6); }
+  .capinfo .cap { font-size: 1.1rem; }
+  .capinfo .meta { color: #d8d8d4; font-size: 0.9rem; margin-top: 2px; }
+  .capinfo .stars { color: #f3c64b; letter-spacing: 2px; margin-top: 2px; }
+  @media (orientation: portrait) { .capinfo .cap { font-size: 1.32rem; } }
+  .capinfo[data-cap="over"] .txt, .capinfo[data-cap="line"] .txt, .capinfo[data-cap="box"] .txt {
+    width: fit-content; max-width: min(760px, 100%); margin: 0; padding: 7px 12px 8px; border-radius: 12px; background: rgba(0, 0, 0, 0.55);
+  }
+  .capinfo[data-cap="box"] .txt { max-width: min(44vw, 420px); }
+  .capinfo[data-cap="line"] p { display: inline; margin: 0; }
+  .capinfo[data-cap="line"] p + p::before { content: "  \00B7  "; white-space: pre; color: #aaa; letter-spacing: 0; }
+  .capinfo[data-cap="side"] { right: auto; padding-left: 0; padding-right: 0; }
+  .capinfo[data-cap="side"] .txt { margin: 0; }
+  #safeProbe {
+    position: fixed; top: 0; left: 0; width: 0; height: 0; visibility: hidden; pointer-events: none;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
   #photo.bare #photoTop, #photo.bare #photoInfo { opacity: 0; pointer-events: none; }
   #photo.video #photoInfo { position: static; margin-top: auto; background: #000; padding-top: 10px; pointer-events: auto; }
   #photo.video #stage { position: relative; flex: 1; min-height: 0; margin-top: calc(56px + env(safe-area-inset-top)); }
@@ -163,16 +181,9 @@
   .slide { display: flex; align-items: center; justify-content: center; overflow: hidden; }
   .slide img, .slide video { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
   .slide video { width: 100%; height: 100%; }
-  #showInfo {
-    position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; pointer-events: none; opacity: 0; transition: opacity 0.6s;
-    padding: 40px max(16px, env(safe-area-inset-right)) calc(18px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
-    background: linear-gradient(rgba(0, 0, 0, 0), rgba(0, 0, 0, 0.7) 50%);
-  }
+  #showInfo { z-index: 2; opacity: 0; transition: opacity 0.6s; }
   #showInfo.in { opacity: 1; }
   #showInfo:empty { display: none; }
-  #showInfo p { max-width: 760px; margin: 0 auto; overflow-wrap: anywhere; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6); }
-  #showInfo .cap { font-size: 1.1rem; }
-  #showInfo .meta { color: #d8d8d4; font-size: 0.9rem; margin-top: 2px; }
   #showCard {
     position: absolute; left: 50%; bottom: calc(24% + env(safe-area-inset-bottom)); z-index: 3; transform: translateX(-50%);
     max-width: 86%; padding: 12px 22px; border-radius: 14px; background: rgba(0, 0, 0, 0.5); text-align: center;
@@ -224,6 +235,7 @@
   .sw { display: flex; align-items: center; gap: 12px; padding: 10px 14px; min-height: 50px; border-top: 1px solid var(--line); }
   .sw:first-child { border-top: 0; }
   .sw span { flex: 1; }
+  .fld[hidden] { display: none; }
   .sw small { display: block; color: var(--muted); font-size: 0.85rem; }
   .sw input {
     -webkit-appearance: none; appearance: none; flex: none; width: 52px; height: 32px; margin: 0; border-radius: 16px;
@@ -302,6 +314,8 @@
       <option value="15">15 seconds</option><option value="30">30 seconds</option></select></label>
     <label class="fld">Transition <select id="sTransition">
       <option value="fade">Fade</option><option value="slide">Slide</option><option value="kenburns">Pan &amp; zoom</option><option value="none">None</option></select></label>
+    <label class="fld" id="sPanRow">Pan &amp; zoom amount <select id="sPan">
+      <option value="gentle">Gentle</option><option value="medium">Medium</option><option value="strong">Strong</option></select></label>
     <label class="fld">Order <select id="sOrder">
       <option value="list">As listed</option><option value="shuffle">Shuffle</option></select></label>
     <label class="fld">Rating <select id="sRating">
@@ -341,13 +355,13 @@
   <div id="stage"></div>
   <button class="side prev" id="prevBtn" aria-label="Previous photo">&#8249;</button>
   <button class="side next" id="nextBtn" aria-label="Next photo">&#8250;</button>
-  <div id="photoInfo"></div>
+  <div id="photoInfo" class="capinfo"></div>
 </section>
 
 <section id="show" class="off" aria-label="Slideshow">
   <div id="showStage"></div>
   <div id="showCard"></div>
-  <div id="showInfo"></div>
+  <div id="showInfo" class="capinfo"></div>
   <div id="showTop"><div id="showProgress"><span></span></div><button id="showClose" aria-label="Close the slideshow">&#10005; Close</button><span class="count" id="showCount"></span><span style="width:76px"></span></div>
   <div id="showCtrl"><button id="showPrev" aria-label="Previous photo">&#8249;</button><button id="showPause" aria-label="Pause">&#10074;&#10074;</button><button id="showNext" aria-label="Next photo">&#8250;</button></div>
   <p id="showPaused">Paused</p>
@@ -356,9 +370,10 @@
   <div id="showEnd" hidden><p>End of slideshow</p><button class="btn primary wide" id="showAgain">Play again</button><button class="btn wide" id="showEndClose">Close</button></div>
 </section>
 
+<div id="safeProbe" aria-hidden="true"></div>
 <div id="notice" hidden role="status"><p id="noticeText"></p><button id="noticeAct" hidden></button><button id="noticeClose" aria-label="Dismiss">OK</button></div>
 
-<script src="config.js?v=0.4.0"></script>
-<script src="app.js?v=0.4.0"></script>
+<script src="config.js?v=0.4.1"></script>
+<script src="app.js?v=0.4.1"></script>
 </body>
 </html>
