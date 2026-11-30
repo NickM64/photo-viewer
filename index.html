@@ -158,6 +158,11 @@
     width: fit-content; max-width: min(760px, 100%); margin: 0; padding: 7px 12px 8px; border-radius: 12px; background: rgba(0, 0, 0, 0.55);
   }
   .capinfo[data-cap="box"] .txt { max-width: min(44vw, 420px); }
+  /* On its side: the lines sit close to the foot, over the space iOS keeps for the home bar (spec 2.11.4.1) */
+  @media (orientation: landscape) {
+    .capinfo[data-cap="over"], .capinfo[data-cap="line"], .capinfo[data-cap="box"], .capinfo[data-cap="side"] { padding-bottom: max(6px, calc(env(safe-area-inset-bottom) - 14px)); }
+    .capinfo[data-cap="line"] .txt { padding-top: 5px; padding-bottom: 6px; }
+  }
   .capinfo[data-cap="line"] p { display: inline; margin: 0; }
   .capinfo[data-cap="line"] p + p::before { content: "  \00B7  "; white-space: pre; color: #aaa; letter-spacing: 0; }
   .capinfo[data-cap="side"] { right: auto; padding-left: 0; padding-right: 0; }
@@ -373,7 +378,7 @@
 <div id="safeProbe" aria-hidden="true"></div>
 <div id="notice" hidden role="status"><p id="noticeText"></p><button id="noticeAct" hidden></button><button id="noticeClose" aria-label="Dismiss">OK</button></div>
 
-<script src="config.js?v=0.4.1"></script>
-<script src="app.js?v=0.4.1"></script>
+<script src="config.js?v=0.4.2"></script>
+<script src="app.js?v=0.4.2"></script>
 </body>
 </html>

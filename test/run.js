@@ -480,6 +480,8 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.png': 'image/p
   await shot('15-photo-upright');
   await p.setViewportSize({ width: 740, height: 340 }); await p.waitForTimeout(400);
   const line = await p.evaluate(() => ({ cap: document.getElementById('photoInfo').dataset.cap, inline: getComputedStyle(document.querySelector('#photoInfo .meta')).display, box: getComputedStyle(document.querySelector('#photoInfo .txt')).backgroundColor }));
+  const gapBelow = await p.evaluate(() => innerHeight - document.querySelector('#photoInfo .txt').getBoundingClientRect().bottom);
+  ok('photo, on its side: the line sits close to the foot', gapBelow <= 8, String(gapBelow));
   ok('photo, on its side: a landscape photo has its lines on one line, darkened behind the text only', line.cap === 'line' && line.inline === 'inline' && line.box !== 'rgba(0, 0, 0, 0)', JSON.stringify(line));
   await shot('16-photo-side-line');
   await p.keyboard.press('ArrowRight'); await p.keyboard.press('ArrowRight'); await p.waitForTimeout(100);
