@@ -2,12 +2,13 @@
 /* Photo Viewer - view only (Photo Manager spec section 2.11).
    Stage 2: sign-in that stays signed in, the Viewer Catalogue File, Albums, Grid and Photo screens.
    Stage 3: the Filter (2.11.5) and the caption / place / date switches in Settings.
+   Stage 5: the slideshow (2.11.11).
 
    The page talks only to Microsoft: the sign-in service and OneDrive (Microsoft Graph), with the single
    permission "read files".  It has no server of its own. */
 
-const BUILD = "0.3.2";                          // also in version.json and in index.html's ?v= (see CLAUDE.md)
-const VERSION = BUILD + " (stage 3)";
+const BUILD = "0.4.0";                          // also in version.json and in index.html's ?v= (see CLAUDE.md)
+const VERSION = BUILD + " (stage 5)";
 const CFG = Object.assign({ clientId: "", catalogueFolder: "PhotoManager/Shared", catalogueFile: "viewer_catalogue.json.gz" },
   window.PV_CONFIG || {});
 const LOGIN = "https://login.microsoftonline.com/consumers/oauth2/v2.0";   // personal Microsoft accounts
@@ -173,9 +174,10 @@ async function accessToken(forceRenew) {
 }
 
 function forgetSignIn() {
-  for (const k of ["pv_token", "pv_expires", "pv_refresh", "pv_signed_in", "pv_addrtest", "pv_filter", "pv_show"]) store.del(k);
+  for (const k of ["pv_token", "pv_expires", "pv_refresh", "pv_signed_in", "pv_addrtest", "pv_filter", "pv_show", "pv_slides"]) store.del(k);
   FILTER = readFilter();
   SHOW = readShow();
+  SLIDES = readSlides();
 }
 
 // ---------------------------------------------------------------- OneDrive (Microsoft Graph)
@@ -619,7 +621,7 @@ const addressTest = {
 };
 
 // ---------------------------------------------------------------- screens and moving between them
-const LAYERS = ["signin", "albums", "grid", "filter", "settings"];
+const LAYERS = ["signin", "albums", "grid", "filter", "settings", "slides"];
 let shown = { v: "", album: null, photo: null };
 
 function showLayer(name) {
@@ -630,7 +632,8 @@ function showLayer(name) {
   }
 }
 
-/* state = { v: "albums" | "grid" | "filter" | "settings", album: number | "all" | "filter", photo: position in the list or null,
+/* state = { v: "albums" | "grid" | "filter" | "settings" | "slides" | "show", album: number | "all" | "filter",
+             photo: position in the list or null (for "slides" and "show": where the slideshow was started from),
              fromGrid: true when the Filter screen was opened from the grid of Filter results } */
 function go(state, replace) {
   if (replace) history.replaceState(state, ""); else history.pushState(state, "");
@@ -639,10 +642,31 @@ function go(state, replace) {
 function render(state) {
   if (!CAT) return;
   state = state || { v: "albums" };
-  if (state.v === "grid" && (state.album === "all" || state.album === "filter" || CAT.data.albums[state.album])) {
+  const listOk = (k) => k === "all" || k === "filter" || !!CAT.data.albums[k];
+  if (state.v === "show" && (!slideshow.isOpen || slideshow.cat !== CAT)) {
+    // reopened by a reload or Forward, or a new photo list arrived during the slideshow: back to the grid
+    if (slideshow.isOpen) slideshow.stop(false);
+    state = { v: "grid", album: state.album, photo: state.photo };
+    history.replaceState(state, "");
+  }
+  if (state.v !== "show" && slideshow.isOpen) slideshow.stop(true);
+  if (state.v === "show") {
+    shown = state;                                // already playing: nothing to draw
+    return;
+  }
+  if (state.v === "grid" && listOk(state.album)) {
     if (grid.key !== state.album) grid.build(state.album);
     showLayer("grid");
+    const back = slideshow.takeReturn();          // coming back from a slideshow: at the photo it last showed
+    if (back >= 0) {
+      if (state.photo != null) { state = Object.assign({}, state, { photo: back }); history.replaceState(state, ""); }
+      else grid.reveal(back);
+    }
     if (state.photo != null && state.photo < grid.list.length) photo.open(state.photo); else photo.close();
+  } else if (state.v === "slides" && listOk(state.album)) {
+    photo.close();
+    showLayer("slides");
+    slidesForm.draw(state);
   } else if (state.v === "settings") {
     photo.close();
     showLayer("settings");
@@ -743,6 +767,7 @@ const grid = {
     $("gridSummary").hidden = !filtered;
     $("gridSummary").textContent = filtered ? filterSummary(FILTER) || "No choices made: all photos" : "";
     $("gridNote").hidden = this.list.length > 0;
+    $("gridPlay").disabled = !this.list.length;
     $("gridNote").textContent = filtered ? "No photos match the Filter." : "No photos here.";
     if (this.watcher) this.watcher.disconnect();
     if (this.more) this.more.disconnect();
@@ -904,6 +929,7 @@ const photo = {
 (function photoControls() {
   const box = $("photo");
   $("photoBack").addEventListener("click", () => history.back());
+  $("photoPlay").addEventListener("click", (e) => { e.stopPropagation(); go({ v: "slides", album: grid.key, photo: photo.pos }); });
   $("prevBtn").addEventListener("click", (e) => { e.stopPropagation(); photo.step(-1); });
   $("nextBtn").addEventListener("click", (e) => { e.stopPropagation(); photo.step(1); });
   // a tap on the picture hides or shows the lines; a sideways swipe moves to the next or previous photo
@@ -926,6 +952,466 @@ const photo = {
     if (e.key === "ArrowRight") photo.step(1);
     else if (e.key === "ArrowLeft") photo.step(-1);
     else if (e.key === "Escape") history.back();
+  });
+})();
+
+// ---------------------------------------------------------------- the slideshow (spec 2.11.11)
+/* The choices are kept on the device.  The slideshow plays a list made from the grid's list: the photos with at
+   least the chosen rating, and the videos only when they are to be played. */
+const NO_SLIDES = { time: 5, transition: "fade", order: "list", rating: 4, captions: true, videos: "skip", repeat: false };
+function readSlides() {
+  let kept = null;
+  try { kept = JSON.parse(store.get("pv_slides") || "null"); } catch (e) { kept = null; }
+  return Object.assign({}, NO_SLIDES, kept && typeof kept === "object" ? kept : {});
+}
+let SLIDES = readSlides();
+
+/* The photos a slideshow of list `key` would show, and where it starts (`from` is a position in the grid's list).
+   Returns { items: [photo index], start: index into items, fromKept }. */
+function slideSet(key, from, opts) {
+  const { photos } = CAT.data, col = CAT.col;
+  const list = listFor(key);
+  const rating = Number(opts.rating) || 0;
+  const keep = (i) => (!rating || photos[i][col.rating] >= rating) && (!photos[i][col.video] || opts.videos === "play");
+  const items = [];
+  let start = -1, fromKept = false;
+  list.forEach((i, pos) => {
+    if (!keep(i)) return;
+    if (start < 0 && from != null && pos >= from) { start = items.length; fromKept = pos === from; }
+    items.push(i);
+  });
+  return { items, start: Math.max(0, start), fromKept };
+}
+
+function shuffled(items) {
+  const a = items.slice();
+  for (let k = a.length - 1; k > 0; k--) { const j = Math.floor(Math.random() * (k + 1)); [a[k], a[j]] = [a[j], a[k]]; }
+  return a;
+}
+
+/* The Slideshow screen: the choices, how many photos they give, and Start. */
+const slidesForm = {
+  state: null,
+  draw(state) {
+    this.state = state;
+    const f = SLIDES;
+    $("sTime").value = String(f.time); $("sTransition").value = f.transition; $("sOrder").value = f.order;
+    $("sRating").value = String(f.rating); $("sVideos").value = f.videos;
+    $("sCaptions").checked = !!f.captions; $("sRepeat").checked = !!f.repeat;
+    this.count();
+  },
+  read() {
+    return { time: Number($("sTime").value) || 5, transition: $("sTransition").value, order: $("sOrder").value,
+      rating: Number($("sRating").value) || 0, videos: $("sVideos").value, captions: $("sCaptions").checked, repeat: $("sRepeat").checked };
+  },
+  count() {
+    const { items, fromKept } = slideSet(this.state.album, this.state.photo, SLIDES);
+    let text = items.length ? countText(items) : "Nothing to show with these choices";
+    if (items.length && this.state.photo != null) text += fromKept ? ", starting from this photo" : ", starting from the next one shown";
+    $("slidesCount").textContent = text;
+    $("slidesStart").disabled = !items.length;
+  },
+};
+(function slidesControls() {
+  const changed = () => { SLIDES = slidesForm.read(); store.set("pv_slides", JSON.stringify(SLIDES)); slidesForm.count(); };
+  for (const id of ["sTime", "sTransition", "sOrder", "sRating", "sVideos", "sCaptions", "sRepeat"]) $(id).addEventListener("change", changed);
+  $("slidesForm").addEventListener("submit", (e) => e.preventDefault());
+  $("slidesStart").addEventListener("click", () => { if (slidesForm.state) slideshow.begin(slidesForm.state.album, slidesForm.state.photo); });
+  $("gridPlay").addEventListener("click", () => go({ v: "slides", album: grid.key, photo: null }));
+})();
+
+const FADE_MS = 1000, SLIDE_MS = 650, CARD_MS = 3000, CONTROLS_MS = 3000, WAIT_MS = 2000, AHEAD = 3;
+const PAN_ZOOM = [                                  // start and end of the slow pan and zoom, one after another
+  ["scale(1) translate(0, 0)", "scale(1.12) translate(-2%, -1.5%)"],
+  ["scale(1.12) translate(2%, 1.5%)", "scale(1.01) translate(0, 0)"],
+  ["scale(1.07) translate(-2.5%, 0)", "scale(1.12) translate(2.5%, 0)"],
+  ["scale(1) translate(0, 0)", "scale(1.12) translate(2%, -2%)"],
+  ["scale(1.12) translate(-2%, 2%)", "scale(1.02) translate(0, 0)"],
+];
+
+const slideshow = {
+  isOpen: false, cat: null, key: null, from: null, opts: null, order: [], at: 0,
+  ticket: 0, paused: false, ended: false, timer: 0, remain: null, startedAt: 0, pan: null, video: null,
+  lastAlbum: undefined, skips: 0, ready: new Map(), returnTo: -1, lock: null, ctlTimer: 0, cardTimer: 0, infoTimer: 0, waitTimer: 0,
+
+  begin(key, from) {
+    const opts = Object.assign({}, SLIDES);
+    const set = slideSet(key, from, opts);
+    if (!set.items.length) return;
+    if (grid.key !== key) grid.build(key);
+    showLayer("grid");
+    photo.close();
+    Object.assign(this, { isOpen: true, cat: CAT, key, from, opts, paused: false, ended: false, remain: null,
+      lastAlbum: undefined, skips: 0, ready: new Map(), returnTo: -1 });
+    if (opts.order === "shuffle") {
+      this.order = shuffled(set.items);
+      if (from != null && set.fromKept) {                     // from the Photo screen: that photo first
+        const k = this.order.indexOf(listFor(key)[from]);
+        if (k > 0) [this.order[0], this.order[k]] = [this.order[k], this.order[0]];
+      }
+      this.at = 0;
+    } else {
+      this.order = set.items;
+      this.at = set.start;
+    }
+    const state = { v: "show", album: key, photo: from };
+    history.replaceState(state, "");                          // replaces the Slideshow screen: Back returns to the grid
+    shown = state;
+    const box = $("show");
+    box.classList.remove("off", "paused", "ctl");
+    box.inert = false;
+    $("grid").inert = true;
+    $("showStage").replaceChildren();
+    $("showInfo").replaceChildren();
+    $("showInfo").classList.remove("in");
+    $("showCard").classList.remove("in");
+    $("showEnd").hidden = true;
+    $("showSound").hidden = true;
+    this.setPauseButton();
+    this.wake();
+    this.controls();
+    this.show(this.at, 1);
+  },
+
+  /* Ends the slideshow.  keepPlace: the grid (or Photo screen) is then shown at the photo last shown. */
+  stop(keepPlace) {
+    if (!this.isOpen) return;
+    const last = this.order[this.at];
+    this.isOpen = false;
+    this.ticket++;
+    for (const t of ["timer", "ctlTimer", "cardTimer", "infoTimer", "waitTimer"]) clearTimeout(this[t]);
+    this.stopVideo();
+    this.pan = null;
+    this.ready.clear();
+    const box = $("show");
+    box.classList.add("off");
+    box.classList.remove("ctl", "paused");
+    box.inert = true;
+    $("grid").inert = false;
+    $("showStage").replaceChildren();
+    $("showInfo").replaceChildren();
+    $("showWait").hidden = true;
+    this.release();
+    this.returnTo = keepPlace && this.cat === CAT && grid.key === this.key ? grid.list.indexOf(last) : -1;
+  },
+  close() { if (this.isOpen) history.back(); },     // render() then stops it and returns to the grid
+  takeReturn() { const r = this.returnTo; this.returnTo = -1; return r; },
+
+  // ---- fetching ahead
+  load(i) {
+    if (this.ready.has(i)) return this.ready.get(i);
+    const p = CAT.data.photos[i];
+    const promise = fullAddress.get(i).then((url) => {
+      if (p[CAT.col.video]) return { video: true, url };
+      const img = new Image();
+      img.alt = p[CAT.col.caption] || p[CAT.col.file];
+      img.src = url;
+      return new Promise((ok, fail) => {
+        img.onload = () => { (img.decode ? img.decode() : Promise.resolve()).catch(() => {}).then(() => ok({ img })); };
+        img.onerror = () => fail(new Error("This photo could not be shown."));
+      });
+    });
+    promise.catch(() => {});
+    this.ready.set(i, promise);
+    return promise;
+  },
+  fetchAhead() {
+    const want = new Set();
+    for (let d = -1; d <= AHEAD; d++) {
+      let k = this.at + d;
+      if (k >= this.order.length && this.opts.repeat && this.opts.order === "list") k -= this.order.length;
+      if (k >= 0 && k < this.order.length) want.add(this.order[k]);
+    }
+    for (const i of [...this.ready.keys()]) if (!want.has(i)) this.ready.delete(i);
+    for (const i of want) this.load(i);
+  },
+
+  // ---- showing one photo
+  timeFor(p) {
+    let ms = (Number(this.opts.time) || 5) * 1000;
+    const caption = this.opts.captions && SHOW.caption ? String(p[CAT.col.caption] || "").trim() : "";
+    const words = caption ? caption.split(/\s+/).length : 0;
+    if (words > 10) ms += Math.min(6, Math.ceil((words - 10) / 5)) * 1000;    // reading time for a long caption
+    return ms;
+  },
+  transition() {
+    const t = this.opts.transition;
+    const still = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    return still && (t === "slide" || t === "kenburns") ? "fade" : t;
+  },
+
+  async show(k, dir) {
+    const ticket = ++this.ticket;
+    clearTimeout(this.timer);
+    this.remain = null;
+    this.ended = false;
+    $("showEnd").hidden = true;
+    this.at = k;
+    const n = this.order.length;
+    $("showCount").textContent = (k + 1).toLocaleString() + " of " + n.toLocaleString();
+    $("showProgress").firstChild.style.width = ((k + 1) / n * 100).toFixed(2) + "%";
+    $("showPrev").disabled = k === 0 && !this.opts.repeat;
+    this.fetchAhead();
+    const i = this.order[k], p = CAT.data.photos[i];
+    clearTimeout(this.waitTimer);
+    this.waitTimer = setTimeout(() => { if (ticket === this.ticket) $("showWait").hidden = false; }, WAIT_MS);
+    let got = null;
+    try { got = await this.load(i); } catch (e) {
+      if (e instanceof SignInNeeded) { if (ticket === this.ticket) { this.stop(false); onLoadError(e); } return; }
+      got = null;
+    }
+    if (ticket !== this.ticket) return;
+    clearTimeout(this.waitTimer);
+    $("showWait").hidden = true;
+    if (!got) {                                       // not in OneDrive, or could not be shown: pass over it
+      this.ready.delete(i);
+      if (++this.skips >= n) { this.message("None of these photos could be shown."); return; }
+      if (dir < 0 && k > 0) this.show(k - 1, -1); else this.next(true);
+      return;
+    }
+    this.skips = 0;
+
+    const stage = $("showStage");
+    const old = [...stage.children];
+    const slide = el("div", "slide");
+    let media;
+    if (got.video) {
+      media = el("video");
+      media.playsInline = true;
+      media.preload = "auto";
+      const poster = thumbs.url.get(i);
+      if (poster) media.poster = poster;
+      media.src = got.url;
+    } else {
+      media = got.img.cloneNode();
+    }
+    slide.append(media);
+    this.stopVideo();
+    stage.append(slide);
+
+    $("showInfo").classList.remove("in");
+    clearTimeout(this.infoTimer);
+    const album = p[CAT.col.album];
+    if (this.opts.order === "list" && album !== this.lastAlbum) this.card(album);
+    this.lastAlbum = album;
+
+    const chosen = this.transition();             // the first photo fades in (Slide has nothing to push)
+    const how = old.length || chosen !== "slide" ? chosen : "fade";
+    const shownFor = got.video ? 0 : this.timeFor(p);
+    const moves = [];
+    if (how === "fade" || how === "kenburns") {
+      moves.push(slide.animate([{ opacity: 0 }, { opacity: 1 }], { duration: FADE_MS, easing: "ease-in-out" }));
+    } else if (how === "slide") {
+      const way = dir < 0 ? -1 : 1;
+      moves.push(slide.animate([{ transform: `translateX(${way * 100}%)` }, { transform: "translateX(0)" }], { duration: SLIDE_MS, easing: "cubic-bezier(.2,.7,.2,1)" }));
+      for (const o of old) moves.push(o.animate([{ transform: "translateX(0)" }, { transform: `translateX(${-way * 100}%)` }], { duration: SLIDE_MS, easing: "cubic-bezier(.2,.7,.2,1)", fill: "forwards" }));
+    }
+    this.pan = null;
+    if (how === "kenburns" && !got.video) {
+      const [a, b] = PAN_ZOOM[k % PAN_ZOOM.length];
+      this.pan = media.animate([{ transform: a }, { transform: b }], { duration: shownFor + 2 * FADE_MS, easing: "linear", fill: "forwards" });
+      if (this.paused) this.pan.pause();
+    }
+    await Promise.all(moves.map((m) => m.finished.catch(() => {})));
+    if (ticket !== this.ticket) return;
+    for (const o of old) o.remove();
+
+    this.infoTimer = setTimeout(() => { if (ticket === this.ticket) this.info(p); }, 300);
+    if (got.video) { this.playVideo(media, ticket); return; }
+    this.remain = shownFor;
+    this.run();
+  },
+
+  info(p) {
+    const box = $("showInfo"), col = CAT.col;
+    box.replaceChildren();
+    if (this.opts.captions) {
+      if (SHOW.caption && p[col.caption]) box.append(el("p", "cap", p[col.caption]));
+      const place = [p[col.site], p[col.city], p[col.state], p[col.country]].filter(Boolean).join(", ");
+      if (SHOW.place && place) box.append(el("p", "meta", place));
+      const date = dateText(p);
+      if (SHOW.date && date) box.append(el("p", "meta", date));
+    }
+    box.classList.add("in");
+  },
+
+  card(album) {                                       // the album's name over the photo, for 3 seconds
+    const a = CAT.data.albums[album];
+    if (!a) return;
+    const box = $("showCard");
+    box.replaceChildren(el("p", "t", a.name));
+    if (a.year != null && !a.name.includes(String(a.year))) box.append(el("p", "y", String(a.year)));
+    box.classList.add("in");
+    clearTimeout(this.cardTimer);
+    this.cardTimer = setTimeout(() => box.classList.remove("in"), CARD_MS);
+  },
+
+  playVideo(v, ticket) {
+    this.video = v;
+    const go = () => { if (ticket === this.ticket && !this.paused) this.next(true); };
+    v.onended = go;
+    v.onerror = () => { if (ticket === this.ticket) setTimeout(go, 1500); };
+    v.next = go;
+    if (!this.paused) this.startVideo(v, ticket);
+  },
+  startVideo(v, ticket) {
+    if (!v.wantSound && !$("showSound").hidden) { v.play().catch(() => {}); return; }   // already playing without sound
+    v.muted = false;
+    v.play().catch(() => {                             // the phone wants a tap for sound: play without it
+      if (ticket !== this.ticket) return;
+      v.muted = true;
+      $("showSound").hidden = false;
+      return v.play().catch(() => setTimeout(v.next, 1500));
+    });
+  },
+  stopVideo() {
+    if (this.video) { try { this.video.pause(); } catch (e) { /* gone */ } this.video.onended = this.video.onerror = null; }
+    this.video = null;
+    $("showSound").hidden = true;
+  },
+
+  // ---- time, pausing and moving
+  run() {
+    clearTimeout(this.timer);
+    if (this.paused || this.remain == null || !this.isOpen) return;
+    this.startedAt = Date.now();
+    const ticket = this.ticket;
+    this.timer = setTimeout(() => { if (ticket === this.ticket) this.next(true); }, this.remain);
+  },
+  pause() {
+    if (this.paused || !this.isOpen) return;
+    this.paused = true;
+    clearTimeout(this.timer);
+    if (this.remain != null && this.startedAt) this.remain = Math.max(0, this.remain - (Date.now() - this.startedAt));
+    if (this.pan) this.pan.pause();
+    if (this.video) this.video.pause();
+    $("show").classList.add("paused");
+    this.setPauseButton();
+    this.controls();
+  },
+  play() {
+    if (!this.paused || !this.isOpen) return;
+    this.paused = false;
+    $("show").classList.remove("paused");
+    this.setPauseButton();
+    if (this.ended) { this.again(); return; }
+    if (this.pan) this.pan.play();
+    if (this.video) this.startVideo(this.video, this.ticket);
+    this.run();
+    this.controls();
+  },
+  setPauseButton() {
+    const b = $("showPause");
+    b.innerHTML = this.paused ? "&#9654;&#xFE0E;" : "&#10074;&#10074;";
+    b.setAttribute("aria-label", this.paused ? "Play" : "Pause");
+  },
+  next(auto) {
+    if (!this.isOpen) return;
+    let k = this.at + 1;
+    if (k >= this.order.length) {
+      if (!this.opts.repeat) { this.end(); return; }
+      if (this.opts.order === "shuffle") this.reshuffle();
+      k = 0;
+    }
+    this.show(k, 1);
+    if (!auto) this.controls();
+  },
+  prev() {
+    if (!this.isOpen) return;
+    let k = this.at - 1;
+    if (k < 0) { if (!this.opts.repeat) return; k = this.order.length - 1; }
+    this.show(k, -1);
+  },
+  reshuffle() {
+    const last = this.order[this.at];
+    this.order = shuffled(this.order);
+    if (this.order.length > 1 && this.order[0] === last) [this.order[0], this.order[1]] = [this.order[1], this.order[0]];
+    this.ready.clear();
+  },
+  end() {                                             // the last photo stays behind the panel
+    clearTimeout(this.timer);
+    this.ticket++;
+    this.ended = true;
+    this.remain = null;
+    $("show").classList.remove("ctl");
+    $("showEnd").hidden = false;
+  },
+  again() {
+    $("showEnd").hidden = true;
+    this.paused = false;
+    $("show").classList.remove("paused");
+    this.setPauseButton();
+    if (this.opts.order === "shuffle") this.reshuffle();
+    this.lastAlbum = undefined;
+    this.show(0, 1);
+  },
+  message(text) {
+    $("showStage").replaceChildren(el("p", "msg", text));
+    $("showStage").firstChild.style.cssText = "position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:24px;text-align:center;color:#bbb";
+    this.controls();
+  },
+
+  controls(hide) {                                    // the controls for 3 seconds (kept while paused)
+    const box = $("show");
+    clearTimeout(this.ctlTimer);
+    if (hide) { box.classList.remove("ctl"); return; }
+    box.classList.add("ctl");
+    if (!this.paused) this.ctlTimer = setTimeout(() => box.classList.remove("ctl"), CONTROLS_MS);
+  },
+
+  // ---- keeping the screen awake (where the phone allows it)
+  async wake() {
+    if (!("wakeLock" in navigator) || document.visibilityState !== "visible" || this.lock) return;
+    try {
+      this.lock = await navigator.wakeLock.request("screen");
+      this.lock.addEventListener("release", () => { this.lock = null; });
+      if (!this.isOpen) this.release();
+    } catch (e) { this.lock = null; }
+  },
+  release() { const l = this.lock; this.lock = null; if (l) l.release().catch(() => {}); },
+};
+
+(function showControls() {
+  const box = $("show");
+  $("showClose").addEventListener("click", (e) => { e.stopPropagation(); slideshow.close(); });
+  $("showEndClose").addEventListener("click", (e) => { e.stopPropagation(); slideshow.close(); });
+  $("showAgain").addEventListener("click", (e) => { e.stopPropagation(); slideshow.again(); });
+  $("showPause").addEventListener("click", (e) => { e.stopPropagation(); if (slideshow.paused) slideshow.play(); else slideshow.pause(); });
+  $("showNext").addEventListener("click", (e) => { e.stopPropagation(); slideshow.next(false); });
+  $("showPrev").addEventListener("click", (e) => { e.stopPropagation(); slideshow.prev(); slideshow.controls(); });
+  $("showSound").addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (slideshow.video) { slideshow.video.wantSound = true; slideshow.video.muted = false; slideshow.video.play().catch(() => {}); }
+    $("showSound").hidden = true;
+  });
+  // a tap shows or hides the controls; a sideways swipe moves on or back
+  let start = null, swiped = false;
+  box.addEventListener("touchstart", (e) => { start = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null; swiped = false; }, { passive: true });
+  box.addEventListener("touchend", (e) => {
+    if (!start || slideshow.ended) { start = null; return; }
+    const t = e.changedTouches[0], dx = t.clientX - start.x, dy = t.clientY - start.y;
+    start = null;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > 2 * Math.abs(dy)) { swiped = true; if (dx < 0) slideshow.next(true); else slideshow.prev(); }
+  }, { passive: true });
+  box.addEventListener("click", (e) => {
+    if (swiped) { swiped = false; return; }
+    if (e.target.closest("button") || slideshow.ended) return;
+    if (box.classList.contains("ctl") && !slideshow.paused) slideshow.controls(true); else slideshow.controls();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (!slideshow.isOpen) return;
+    if (e.key === " " || e.key === "Spacebar") {
+      e.preventDefault();
+      if (slideshow.ended) slideshow.again(); else if (slideshow.paused) slideshow.play(); else slideshow.pause();
+    }
+    else if (e.key === "ArrowRight") slideshow.next(true);
+    else if (e.key === "ArrowLeft") slideshow.prev();
+    else if (e.key === "Escape") slideshow.close();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (!slideshow.isOpen) return;
+    if (document.visibilityState === "hidden") slideshow.pause();
+    else { slideshow.wake(); slideshow.controls(); }
   });
 })();
 

@@ -109,8 +109,8 @@
 
   .summary { padding: 8px var(--pad); color: var(--muted); font-size: 0.9rem; overflow-wrap: anywhere; border-bottom: 1px solid var(--line); }
 
-  /* filter */
-  #filter .body { padding-bottom: calc(110px + env(safe-area-inset-bottom)); }
+  /* filter, slideshow choices */
+  #filter .body, #slides .body { padding-bottom: calc(110px + env(safe-area-inset-bottom)); }
   .fld { display: block; margin-top: 14px; font-size: 0.9rem; font-weight: 600; }
   .fld small { font-weight: 400; color: var(--muted); }
   .pair { display: flex; gap: 12px; }
@@ -156,6 +156,66 @@
   .side.prev { left: 0; } .side.next { right: 0; }
   @media (hover: hover) { .side:hover { opacity: 0.85; text-shadow: 0 0 6px #000; } }
 
+  /* slideshow (spec 2.11.11) */
+  #show { position: fixed; inset: 0; z-index: 20; background: #000; color: #fff; overflow: hidden; touch-action: none; -webkit-user-select: none; user-select: none; }
+  #show.off { visibility: hidden; pointer-events: none; }
+  #showStage, .slide { position: absolute; inset: 0; }
+  .slide { display: flex; align-items: center; justify-content: center; overflow: hidden; }
+  .slide img, .slide video { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
+  .slide video { width: 100%; height: 100%; }
+  #showInfo {
+    position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; pointer-events: none; opacity: 0; transition: opacity 0.6s;
+    padding: 40px max(16px, env(safe-area-inset-right)) calc(18px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+    background: linear-gradient(rgba(0, 0, 0, 0), rgba(0, 0, 0, 0.7) 50%);
+  }
+  #showInfo.in { opacity: 1; }
+  #showInfo:empty { display: none; }
+  #showInfo p { max-width: 760px; margin: 0 auto; overflow-wrap: anywhere; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6); }
+  #showInfo .cap { font-size: 1.1rem; }
+  #showInfo .meta { color: #d8d8d4; font-size: 0.9rem; margin-top: 2px; }
+  #showCard {
+    position: absolute; left: 50%; bottom: calc(24% + env(safe-area-inset-bottom)); z-index: 3; transform: translateX(-50%);
+    max-width: 86%; padding: 12px 22px; border-radius: 14px; background: rgba(0, 0, 0, 0.5); text-align: center;
+    pointer-events: none; opacity: 0; transition: opacity 0.8s;
+  }
+  #showCard.in { opacity: 1; }
+  #show.ctl #showCard, #show.paused #showCard { opacity: 0; }   /* the controls come first */
+  #showCard .t { font-size: 1.45rem; font-weight: 650; overflow-wrap: anywhere; }
+  #showCard .y { font-size: 1rem; color: #ddd; margin-top: 2px; }
+  #showTop, #showCtrl { position: absolute; left: 0; right: 0; z-index: 4; opacity: 0; pointer-events: none; transition: opacity 0.25s; }
+  #show.ctl #showTop, #show.ctl #showCtrl { opacity: 1; pointer-events: auto; }
+  #showTop {
+    top: 0; display: flex; align-items: center; gap: 8px;
+    padding: env(safe-area-inset-top) max(8px, env(safe-area-inset-right)) 18px max(8px, env(safe-area-inset-left));
+    background: linear-gradient(rgba(0, 0, 0, 0.65), rgba(0, 0, 0, 0));
+  }
+  #showTop button { border: 0; background: none; color: #fff; padding: 10px; min-height: 44px; min-width: 44px; }
+  #showTop .count { flex: 1; text-align: center; font-size: 0.9rem; color: #ddd; font-variant-numeric: tabular-nums; }
+  #showProgress { position: absolute; left: 0; right: 0; top: env(safe-area-inset-top); height: 3px; background: rgba(255, 255, 255, 0.2); }
+  #showProgress span { display: block; height: 100%; width: 0; background: #fff; transition: width 0.3s; }
+  #showCtrl { top: 50%; transform: translateY(-50%); display: flex; justify-content: center; gap: 28px; }
+  #showCtrl button {
+    width: 64px; height: 64px; border-radius: 50%; border: 0; background: rgba(0, 0, 0, 0.5); color: #fff;
+    font-size: 1.6rem; line-height: 1; display: flex; align-items: center; justify-content: center;
+  }
+  #showCtrl #showPause { width: 76px; height: 76px; font-size: 1.5rem; }
+  #showCtrl button:disabled { opacity: 0.35; }
+  #showPaused { position: absolute; left: 0; right: 0; top: calc(50% + 52px); z-index: 4; text-align: center; font-size: 0.9rem; color: #ddd; display: none; pointer-events: none; }
+  #show.paused #showPaused { display: block; }
+  #showSound {
+    position: absolute; right: max(12px, env(safe-area-inset-right)); top: calc(56px + env(safe-area-inset-top)); z-index: 5;
+    border: 0; border-radius: 18px; padding: 8px 14px; background: rgba(0, 0, 0, 0.6); color: #fff; font-size: 0.9rem;
+  }
+  #showSound[hidden], #showWait[hidden], #showEnd[hidden] { display: none; }
+  #showWait { position: absolute; right: max(16px, env(safe-area-inset-right)); bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 5; border-color: rgba(255, 255, 255, 0.3); border-top-color: #fff; }
+  #showEnd {
+    position: absolute; left: 50%; top: 50%; z-index: 6; transform: translate(-50%, -50%); width: min(320px, 86%);
+    padding: 20px; border-radius: 16px; background: rgba(20, 20, 19, 0.88); text-align: center;
+  }
+  #showEnd p { font-size: 1.1rem; font-weight: 650; margin-bottom: 6px; }
+  #showEnd .btn { color: inherit; }
+  #showEnd .btn:not(.primary) { background: rgba(255, 255, 255, 0.12); border-color: rgba(255, 255, 255, 0.2); }
+
   /* settings */
   dl { margin: 0; }
   dl div { display: flex; gap: 12px; padding: 12px 14px; border-top: 1px solid var(--line); }
@@ -164,6 +224,7 @@
   .sw { display: flex; align-items: center; gap: 12px; padding: 10px 14px; min-height: 50px; border-top: 1px solid var(--line); }
   .sw:first-child { border-top: 0; }
   .sw span { flex: 1; }
+  .sw small { display: block; color: var(--muted); font-size: 0.85rem; }
   .sw input {
     -webkit-appearance: none; appearance: none; flex: none; width: 52px; height: 32px; margin: 0; border-radius: 16px;
     background: var(--line); position: relative; cursor: pointer; transition: background 0.15s;
@@ -176,7 +237,7 @@
   .sw input:checked::after { transform: translateX(20px); }
   .spin { display: inline-block; width: 1.1em; height: 1.1em; vertical-align: -0.2em; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
-  @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 3s; } .cell img, #photoTop, #photoInfo, .sw input, .sw input::after { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 3s; } .cell img, #photoTop, #photoInfo, .sw input, .sw input::after, #showInfo, #showCard, #showTop, #showCtrl { transition: none; } }
 </style>
 </head>
 <body>
@@ -200,7 +261,7 @@
 </section>
 
 <section id="grid" class="layer off">
-  <header class="bar"><button class="back" data-back id="gridBack">&#8249; Albums</button><h1 id="gridTitle"></h1><button id="gridFilter" hidden>Filter</button></header>
+  <header class="bar"><button class="back" data-back id="gridBack">&#8249; Albums</button><h1 id="gridTitle"></h1><button id="gridFilter" hidden>Filter</button><button id="gridPlay" aria-label="Slideshow">&#9654;&#xFE0E; Play</button></header>
   <p id="gridSummary" class="summary" hidden></p>
   <div id="cells"></div>
   <div id="gridEnd"></div>
@@ -233,6 +294,29 @@
   <div class="foot"><p id="filterCount" role="status"></p><button class="btn primary" id="filterShow">Show</button></div>
 </section>
 
+<section id="slides" class="layer off">
+  <header class="bar"><button class="back" data-back aria-label="Back">&#8249; Back</button><h1>Slideshow</h1></header>
+  <form class="body" id="slidesForm" autocomplete="off">
+    <label class="fld">Time per photo <select id="sTime">
+      <option value="3">3 seconds</option><option value="5">5 seconds</option><option value="8">8 seconds</option>
+      <option value="15">15 seconds</option><option value="30">30 seconds</option></select></label>
+    <label class="fld">Transition <select id="sTransition">
+      <option value="fade">Fade</option><option value="slide">Slide</option><option value="kenburns">Pan &amp; zoom</option><option value="none">None</option></select></label>
+    <label class="fld">Order <select id="sOrder">
+      <option value="list">As listed</option><option value="shuffle">Shuffle</option></select></label>
+    <label class="fld">Rating <select id="sRating">
+      <option value="0">All photos</option><option value="3">3 stars or more</option><option value="4">4 stars or more</option><option value="5">5 stars</option></select></label>
+    <label class="fld">Videos <select id="sVideos">
+      <option value="skip">Skip videos</option><option value="play">Play videos to the end</option></select></label>
+    <div class="rows" style="margin-top:18px">
+      <label class="sw"><span>Captions<small>Caption, place and date, as set in Settings</small></span><input type="checkbox" role="switch" id="sCaptions"></label>
+      <label class="sw"><span>Repeat at the end</span><input type="checkbox" role="switch" id="sRepeat"></label>
+    </div>
+    <p class="muted small" style="margin-top:14px">Each photo is about half a megabyte, so a slideshow is best on Wi-Fi. While it plays, tap the screen for the controls.</p>
+  </form>
+  <div class="foot"><p id="slidesCount" role="status"></p><button class="btn primary" id="slidesStart">Start</button></div>
+</section>
+
 <section id="settings" class="layer off">
   <header class="bar"><button class="back" data-back aria-label="Back">&#8249; Back</button><h1>Settings</h1></header>
   <div class="body">
@@ -253,16 +337,28 @@
 </section>
 
 <section id="photo" class="off" aria-label="Photo">
-  <div id="photoTop"><button id="photoBack" aria-label="Back to the grid">&#8249; Back</button><span class="count" id="photoCount"></span><span style="width:60px"></span></div>
+  <div id="photoTop"><button id="photoBack" aria-label="Back to the grid">&#8249; Back</button><span class="count" id="photoCount"></span><button id="photoPlay" aria-label="Slideshow from this photo">&#9654;&#xFE0E; Play</button></div>
   <div id="stage"></div>
   <button class="side prev" id="prevBtn" aria-label="Previous photo">&#8249;</button>
   <button class="side next" id="nextBtn" aria-label="Next photo">&#8250;</button>
   <div id="photoInfo"></div>
 </section>
 
+<section id="show" class="off" aria-label="Slideshow">
+  <div id="showStage"></div>
+  <div id="showCard"></div>
+  <div id="showInfo"></div>
+  <div id="showTop"><div id="showProgress"><span></span></div><button id="showClose" aria-label="Close the slideshow">&#10005; Close</button><span class="count" id="showCount"></span><span style="width:76px"></span></div>
+  <div id="showCtrl"><button id="showPrev" aria-label="Previous photo">&#8249;</button><button id="showPause" aria-label="Pause">&#10074;&#10074;</button><button id="showNext" aria-label="Next photo">&#8250;</button></div>
+  <p id="showPaused">Paused</p>
+  <button id="showSound" hidden>&#128264;&#xFE0E; Sound on</button>
+  <span id="showWait" class="spin" hidden></span>
+  <div id="showEnd" hidden><p>End of slideshow</p><button class="btn primary wide" id="showAgain">Play again</button><button class="btn wide" id="showEndClose">Close</button></div>
+</section>
+
 <div id="notice" hidden role="status"><p id="noticeText"></p><button id="noticeAct" hidden></button><button id="noticeClose" aria-label="Dismiss">OK</button></div>
 
-<script src="config.js?v=0.3.2"></script>
-<script src="app.js?v=0.3.2"></script>
+<script src="config.js?v=0.4.0"></script>
+<script src="app.js?v=0.4.0"></script>
 </body>
 </html>
