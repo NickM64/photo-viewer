@@ -70,7 +70,8 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.png': 'image/p
   const colour = s => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
   await ctx.route('https://img.test/**', r => {
     const u = decodeURIComponent(r.request().url()); const name = u.split('/').pop(); const full = u.includes('/full/');
-    const [w, hh] = full ? [1600, 1200] : [300, 300];
+    const tall = name.includes('0A04');               // one portrait photo, for the caption layouts
+    const [w, hh] = full ? (tall ? [1200, 1600] : [1600, 1200]) : (tall ? [225, 300] : [300, 225]);
     r.fulfill({ status: 200, contentType: 'image/svg+xml', headers: { 'access-control-allow-origin': '*' },
       body: `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${hh}"><rect width="100%" height="100%" fill="hsl(${colour(name)},45%,${full ? 42 : 55}%)"/><circle cx="${w * .7}" cy="${hh * .3}" r="${w * .1}" fill="hsl(${colour(name) + 40},70%,75%)"/><text x="20" y="${hh - 20}" font-size="${full ? 48 : 20}" fill="#fff" font-family="sans-serif">${name.replace(/&/g, '&amp;').slice(-14)}</text></svg>` });
   });
@@ -140,7 +141,7 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.png': 'image/p
   await p.waitForSelector('#stage img:not(.blur)');
   ok('photo: counter', (await p.textContent('#photoCount')) === '2 of 5', await p.textContent('#photoCount'));
   const info = await p.$$eval('#photoInfo p', e => e.map(x => x.textContent));
-  ok('photo: caption, place, date, stars', info[0].startsWith('Crabbing') && info[1] === 'Harlyn Bay, Padstow, England, United Kingdom' && info[2] === '14 Jul 2019' && info[3] === '★★★★', JSON.stringify(info));
+  ok('photo: caption, place, date, stars', info[0].startsWith('Crabbing') && info[1] === 'Harlyn Bay' && info[2] === '14 Jul 2019' && info[3] === '★★★★', JSON.stringify(info));
   ok('photo: Large file fetched by name', seen.some(s => s.includes('2019-07-14_Padstow_0A01.jpg?select=id,size,@microsoft.graph.downloadUrl')), JSON.stringify(seen));
   await shot('4-photo');
   await p.tap('#stage');
@@ -437,18 +438,77 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.png': 'image/p
   await shot('14-show-card');
   await p.keyboard.press('Space');
   await p.keyboard.press('Escape'); await p.waitForTimeout(150);
-  await p.click('#gridPlay'); await pickS('#sOrder', 'shuffle'); await pickS('#sTransition', 'kenburns');
+  await p.click('#gridPlay');
+  ok('slideshow: the amount choice shows only with Pan & zoom', await p.evaluate(() => document.getElementById('sPanRow').hidden));
+  await pickS('#sOrder', 'shuffle'); await pickS('#sTransition', 'kenburns');
+  ok('slideshow: amount choice shown, Medium', !(await p.evaluate(() => document.getElementById('sPanRow').hidden)) && (await p.inputValue('#sPan')) === 'medium');
   await p.click('#slidesStart'); await p.waitForSelector('#showStage .slide img');
   const mixed = await p.evaluate(() => { const l = listFor('all').filter(i => !CAT.data.photos[i][CAT.col.video]); return { same: new Set(slideshow.order).size === l.length && slideshow.order.every(i => l.includes(i)), moved: slideshow.order.some((i, k) => i !== l[k]) }; });
   ok('slideshow: shuffle shows every photo once, in another order', mixed.same && mixed.moved, JSON.stringify(mixed));
   ok('slideshow: no title cards in a shuffle', !(await p.evaluate(() => document.getElementById('showCard').classList.contains('in'))));
   ok('slideshow: pan and zoom moves the photo', await p.evaluate(() => !!slideshow.pan && slideshow.pan.playState === 'running'));
+  const panEnd = await p.evaluate(() => slideshow.pan.effect.getKeyframes()[1].transform);
+  ok('slideshow: Pan & zoom amount Medium (25%) by default', panEnd.startsWith('scale(1.25'), panEnd);
   await p.keyboard.press('Escape'); await p.waitForTimeout(150);
   // a new photo list during a slideshow ends it
   await p.click('#gridPlay'); await p.click('#slidesStart'); await p.waitForSelector('#showStage .slide img');
   await p.evaluate(() => { const old = CAT; useCatalogue(JSON.parse(JSON.stringify(old.data)), catInfo); render(history.state); });
   ok('slideshow: a new photo list ends it, back at the grid', !(await showing()) && await vis('grid'));
   await p.evaluate(() => localStorage.setItem('pv_slides', JSON.stringify({ order: 'list', transition: 'fade' })));
+  await p.goBack();
+
+  // ---- v70: the place line, where the caption lines go, putting the page back in line after a turn
+  const places = await p.evaluate(() => {
+    const c = CAT.col, mk = (o) => { const r = []; r[c.site] = o.site || ''; r[c.city] = o.city || ''; r[c.state] = o.state || ''; r[c.country] = o.country || ''; return r; };
+    return [JSON.stringify(homePlace()),
+      placeText(mk({ site: 'Harlyn Bay', city: 'Padstow', state: 'England', country: 'United Kingdom' })),
+      placeText(mk({ city: 'Padstow', state: 'England', country: 'United Kingdom' })),
+      placeText(mk({ city: 'Edinburgh', state: 'Scotland', country: 'United Kingdom' })),
+      placeText(mk({ site: 'Café Régence', city: 'Besançon', country: 'France' })),
+      placeText(mk({ country: 'France' })),
+      placeText(mk({ state: 'England', country: 'United Kingdom' }))].join('|');
+  });
+  ok('place: home is the commonest State and Country, shortened as agreed', places === '{"state":"England","country":"United Kingdom"}|Harlyn Bay|Padstow|Edinburgh, Scotland|Café Régence, France|France|England', places);
+  const capOf = () => p.evaluate(() => document.getElementById('photoInfo').dataset.cap);
+  for (let n = 0; n < 3 && !(await vis('albums')); n++) { await p.goBack(); await p.waitForTimeout(100); }
+  await p.click('#albumList .rows button:has-text("2019 Cornwall")');
+  await p.click('#cells .cell:nth-child(2)'); await p.waitForSelector('#stage img:not(.blur)');
+  ok('photo: the place line is short at home', (await p.$$eval('#photoInfo p', e => e.map(x => x.textContent)))[1] === 'Harlyn Bay', (await p.$$eval('#photoInfo p', e => e.map(x => x.textContent))).join('|'));
+  const below = await p.evaluate(() => { const i = document.querySelector('#stage img').getBoundingClientRect(), t = document.querySelector('#photoInfo .txt').getBoundingClientRect(), bar = document.getElementById('photoTop').getBoundingClientRect(); return { cap: document.getElementById('photoInfo').dataset.cap, clear: i.bottom <= t.top + 1 && i.top >= bar.bottom - 1, size: parseFloat(getComputedStyle(document.querySelector('#photoInfo .cap')).fontSize) }; });
+  ok('photo, upright: the photo sits between the top bar and the lines', below.cap === 'below' && below.clear, JSON.stringify(below));
+  ok('photo, upright: the caption is 20% larger', Math.abs(below.size - 16 * 1.32) < 0.6, String(below.size));
+  await shot('15-photo-upright');
+  await p.setViewportSize({ width: 740, height: 340 }); await p.waitForTimeout(400);
+  const line = await p.evaluate(() => ({ cap: document.getElementById('photoInfo').dataset.cap, inline: getComputedStyle(document.querySelector('#photoInfo .meta')).display, box: getComputedStyle(document.querySelector('#photoInfo .txt')).backgroundColor }));
+  ok('photo, on its side: a landscape photo has its lines on one line, darkened behind the text only', line.cap === 'line' && line.inline === 'inline' && line.box !== 'rgba(0, 0, 0, 0)', JSON.stringify(line));
+  await shot('16-photo-side-line');
+  await p.keyboard.press('ArrowRight'); await p.keyboard.press('ArrowRight'); await p.waitForTimeout(100);
+  await p.waitForFunction(() => document.getElementById('photoCount').textContent === '4 of 5');
+  await p.waitForSelector('#stage img:not(.blur)'); await p.waitForTimeout(100);
+  const side = await p.evaluate(() => { const i = document.querySelector('#stage img').getBoundingClientRect(), t = document.querySelector('#photoInfo .txt').getBoundingClientRect(); return { cap: document.getElementById('photoInfo').dataset.cap, clear: t.right <= i.left + 1 }; });
+  ok('photo, on its side: a portrait photo has its lines in the space beside it', side.cap === 'side' && side.clear, JSON.stringify(side));
+  await shot('17-photo-side-portrait');
+  await p.setViewportSize({ width: 390, height: 664 }); await p.waitForTimeout(400);
+  ok('photo: turned upright again, laid out again', (await capOf()) === 'below', await capOf());
+  await p.goBack();
+  // the slideshow uses the same rules
+  await p.click('#gridPlay'); await pickS('#sRating', '0'); await pickS('#sTransition', 'fade');
+  await p.click('#slidesStart'); await p.waitForSelector('#showStage .slide img');
+  await p.waitForFunction(() => document.getElementById('showInfo').classList.contains('in'));
+  const sb = await p.evaluate(() => { const sl = document.querySelector('#showStage .slide'); return { cap: document.getElementById('showInfo').dataset.cap, top: sl.style.top, bottom: sl.style.bottom }; });
+  ok('slideshow, upright: the photo is raised above the lines', sb.cap === 'below' && sb.bottom !== '', JSON.stringify(sb));
+  await p.keyboard.press('Space');
+  await shot('18-show-upright');
+  await p.setViewportSize({ width: 740, height: 340 }); await p.waitForTimeout(400);
+  const sl = await p.evaluate(() => ({ cap: document.getElementById('showInfo').dataset.cap, aspect: slideshow.cur.aspect }));
+  ok('slideshow, on its side: one line for a landscape photo, beside a portrait one', sl.cap === (sl.aspect > 1 ? 'line' : 'side'), JSON.stringify(sl));
+  await shot('19-show-side');
+  await p.setViewportSize({ width: 390, height: 664 }); await p.waitForTimeout(400);
+  await p.keyboard.press('Escape'); await p.waitForTimeout(150); await p.goBack();
+  // the temporary Settings line
+  await p.click('#openSettings');
+  const align = await p.textContent('#deviceList');
+  ok('settings: screen alignment line, turns counted', /In line\. Turned [1-9]\d* times/.test(align), align);
   await p.goBack();
   // ---- a new version of the viewer
   const build = /const BUILD = "([^"]+)"/.exec(fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8'))[1];
