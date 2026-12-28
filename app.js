@@ -7,7 +7,7 @@
    The page talks only to Microsoft: the sign-in service and OneDrive (Microsoft Graph), with the single
    permission "read files".  It has no server of its own. */
 
-const BUILD = "0.4.2";                          // also in version.json and in index.html's ?v= (see CLAUDE.md)
+const BUILD = "0.5.0";                          // also in version.json and in index.html's ?v= (see CLAUDE.md)
 const VERSION = BUILD + " (stage 5)";
 const CFG = Object.assign({ clientId: "", catalogueFolder: "PhotoManager/Shared", catalogueFile: "viewer_catalogue.json.gz" },
   window.PV_CONFIG || {});
@@ -1166,6 +1166,20 @@ function panZoom(k, amount) {
   return ways[k % ways.length];
 }
 
+/* For a photo settled in Photo Manager's Pan & Zoom window ("way;x y w h;shape", spec 2.11.2): from the whole photo towards
+   its Close box, as far as the Amount says and never beyond the box.  Gives { origin, zoom } (zoom 1 = keep still), or null
+   when there is nothing for this photo, or it was made for a picture of another shape (since cropped or turned). */
+function towardsClose(text, aspect, amount) {
+  const [way, box, shape] = (text || "").split(";");
+  const b = (box || "").split(" ").map(Number);
+  if (!["in", "out", "still"].includes(way) || b.length !== 4 || !b.every((n) => n >= 0 && n <= 1) || !b[2] || !b[3]) return null;
+  if (!(Math.abs(Number(shape) / aspect - 1) < 0.02)) return null;
+  const at = (from, size) => (size < 0.999 ? Math.min(1, from / (1 - size)) : 0.5) * 100;     // stays put while the box grows to fill
+  const [z] = PAN_AMOUNT[amount] || PAN_AMOUNT.medium;
+  return { origin: `${at(b[0], b[2]).toFixed(2)}% ${at(b[1], b[3]).toFixed(2)}%`,
+    zoom: way === "still" ? 1 : Math.min(1 + z, 1 / Math.max(b[2], b[3])) };
+}
+
 const slideshow = {
   isOpen: false, cat: null, key: null, from: null, opts: null, order: [], at: 0,
   ticket: 0, paused: false, ended: false, timer: 0, remain: null, startedAt: 0, pan: null, video: null,
@@ -1351,7 +1365,12 @@ const slideshow = {
     }
     this.pan = null;
     if (how === "kenburns" && !got.video) {
-      const [a, b] = panZoom(k, this.opts.pan);
+      let [a, b] = panZoom(k, this.opts.pan);
+      const close = towardsClose(p[CAT.col.panzoom], aspect, this.opts.pan);
+      if (close) {
+        media.style.transformOrigin = close.origin;
+        [a, b] = ["scale(1)", `scale(${close.zoom.toFixed(3)})`];
+      }
       this.pan = media.animate([{ transform: a }, { transform: b }], { duration: shownFor + 2 * FADE_MS, easing: "linear", fill: "forwards" });
       if (this.paused) this.pan.pause();
     }
