@@ -113,6 +113,7 @@
   #filter .body, #slides .body { padding-bottom: calc(110px + env(safe-area-inset-bottom)); }
   .fld { display: block; margin-top: 14px; font-size: 0.9rem; font-weight: 600; }
   .fld small { font-weight: 400; color: var(--muted); }
+  .fld input, .fld select { font-size: 16px; }   /* under 16px an iPhone zooms the page in when one is tapped, and may leave it so */
   .pair { display: flex; gap: 12px; }
   .pair .fld { flex: 1; min-width: 0; }
   .foot {
@@ -378,7 +379,7 @@
 <div id="safeProbe" aria-hidden="true"></div>
 <div id="notice" hidden role="status"><p id="noticeText"></p><button id="noticeAct" hidden></button><button id="noticeClose" aria-label="Dismiss">OK</button></div>
 
-<script src="config.js?v=0.5.0"></script>
-<script src="app.js?v=0.5.0"></script>
+<script src="config.js?v=0.5.1"></script>
+<script src="app.js?v=0.5.1"></script>
 </body>
 </html>
