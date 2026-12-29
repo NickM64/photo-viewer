@@ -449,6 +449,16 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.png': 'image/p
   ok('slideshow: pan and zoom moves the photo', await p.evaluate(() => !!slideshow.pan && slideshow.pan.playState === 'running'));
   const panEnd = await p.evaluate(() => slideshow.pan.effect.getKeyframes()[1].transform);
   ok('slideshow: Pan & zoom amount Medium (25%) by default', panEnd.startsWith('scale(1.25'), panEnd);
+  // v87: a photo settled in Pan & Zoom goes from the whole photo towards its Close box
+  const close = await p.evaluate(() => [["in;0.5 0.2 0.25 0.25;1.5", 1.5, "medium"], ["out;0 0 0.9 0.9;1.5", 1.5, "strong"], ["still;0.5 0.2 0.25 0.25;1.5", 1.5, "medium"],
+    ["in;0.5 0.2 0.25 0.25;1.5", 0.667, "medium"], ["", 1.5, "medium"], [undefined, 1.5, "medium"], ["in;0.5 x 0.25;1.5", 1.5, "medium"], ["in;0 0 1 1;1.5", 1.5, "gentle"]]
+    .map((a) => { const r = towardsClose(...a); return r && r.origin + " " + r.zoom.toFixed(3); }));
+  ok('slideshow: towards the Close box, not beyond it; still; not for another shape or a bad value', JSON.stringify(close) === JSON.stringify(
+    ["66.67% 26.67% 1.250", "0.00% 0.00% 1.111", "66.67% 26.67% 1.000", null, null, null, null, "50.00% 50.00% 1.000"]), JSON.stringify(close));
+  await p.evaluate(() => { const c = CAT, a = slideshow.cur.aspect; c.col.panzoom = c.data.columns.length; for (const r of c.data.photos) r[c.col.panzoom] = "in;0.5 0.2 0.25 0.25;" + a; slideshow.show(slideshow.at, 1); });
+  await p.waitForFunction(() => { const m = document.querySelector('#showStage .slide:last-child img'); return m && m.style.transformOrigin && slideshow.pan; });
+  const kf = await p.evaluate(() => slideshow.pan.effect.getKeyframes().map((k) => k.transform).join());
+  ok('slideshow: ... from the whole photo', kf === 'scale(1),scale(1.25)', kf);
   await p.keyboard.press('Escape'); await p.waitForTimeout(150);
   // a new photo list during a slideshow ends it
   await p.click('#gridPlay'); await p.click('#slidesStart'); await p.waitForSelector('#showStage .slide img');
