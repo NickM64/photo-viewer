@@ -7,7 +7,7 @@
    The page talks only to Microsoft: the sign-in service and OneDrive (Microsoft Graph), with the single
    permission "read files".  It has no server of its own. */
 
-const BUILD = "0.5.1";                          // also in version.json and in index.html's ?v= (see CLAUDE.md)
+const BUILD = "0.6.0";                          // also in version.json and in index.html's ?v= (see CLAUDE.md)
 const VERSION = BUILD + " (stage 5)";
 const CFG = Object.assign({ clientId: "", catalogueFolder: "PhotoManager/Shared", catalogueFile: "viewer_catalogue.json.gz" },
   window.PV_CONFIG || {});
@@ -634,6 +634,7 @@ function showLayer(name) {
 
 /* state = { v: "albums" | "grid" | "filter" | "settings" | "slides" | "show", album: number | "all" | "filter",
              photo: position in the list or null (for "slides" and "show": where the slideshow was started from),
+             during: true when the Slideshow screen was opened from the slideshow,
              fromGrid: true when the Filter screen was opened from the grid of Filter results } */
 function go(state, replace) {
   if (replace) history.replaceState(state, ""); else history.pushState(state, "");
@@ -649,9 +650,10 @@ function render(state) {
     state = { v: "grid", album: state.album, photo: state.photo };
     history.replaceState(state, "");
   }
-  if (state.v !== "show" && slideshow.isOpen) slideshow.stop(true);
+  if (state.v !== "show" && slideshow.isOpen && !(state.during && slideshow.aside)) slideshow.stop(true);
   if (state.v === "show") {
     shown = state;                                // already playing: nothing to draw
+    if (slideshow.aside) slideshow.carryOn();
     return;
   }
   if (state.v === "grid" && listOk(state.album)) {
@@ -1054,7 +1056,7 @@ const photo = {
 (function photoControls() {
   const box = $("photo");
   $("photoBack").addEventListener("click", () => history.back());
-  $("photoPlay").addEventListener("click", (e) => { e.stopPropagation(); go({ v: "slides", album: grid.key, photo: photo.pos }); });
+  $("photoPlay").addEventListener("click", (e) => { e.stopPropagation(); playNow(grid.key, photo.pos); });
   $("prevBtn").addEventListener("click", (e) => { e.stopPropagation(); photo.step(-1); });
   $("nextBtn").addEventListener("click", (e) => { e.stopPropagation(); photo.step(1); });
   // a tap on the picture hides or shows the lines; a sideways swipe moves to the next or previous photo
@@ -1114,11 +1116,20 @@ function shuffled(items) {
   return a;
 }
 
-/* The Slideshow screen: the choices, how many photos they give, and Start. */
+/* Play: straight away, with the choices kept on this device.  When they leave nothing to show, the Slideshow screen. */
+function playNow(key, from) {
+  if (slideSet(key, from, SLIDES).items.length) slideshow.begin(key, from, true);
+  else go({ v: "slides", album: key, photo: from });
+}
+
+/* The Slideshow screen: the choices, how many photos they give, and Start.  It is opened from the slideshow (state.during),
+   or by Play when the choices leave nothing to show. */
 const slidesForm = {
   state: null,
   draw(state) {
     this.state = state;
+    $("slidesStart").textContent = state.during ? "Play" : "Start";
+    $("slidesBack").innerHTML = state.during ? "&#8249; Slideshow" : "&#8249; Back";
     const f = SLIDES;
     $("sTime").value = String(f.time); $("sTransition").value = f.transition; $("sOrder").value = f.order;
     $("sPan").value = f.pan; $("sPanRow").hidden = f.transition !== "kenburns";
@@ -1146,8 +1157,12 @@ const slidesForm = {
   };
   for (const id of ["sTime", "sTransition", "sPan", "sOrder", "sRating", "sVideos", "sCaptions", "sRepeat"]) $(id).addEventListener("change", changed);
   $("slidesForm").addEventListener("submit", (e) => e.preventDefault());
-  $("slidesStart").addEventListener("click", () => { if (slidesForm.state) slideshow.begin(slidesForm.state.album, slidesForm.state.photo); });
-  $("gridPlay").addEventListener("click", () => go({ v: "slides", album: grid.key, photo: null }));
+  $("slidesStart").addEventListener("click", () => {
+    const s = slidesForm.state;
+    if (s && s.during && slideshow.aside) history.back();        // render() then carries on with the choices made
+    else if (s) slideshow.begin(s.album, s.photo);
+  });
+  $("gridPlay").addEventListener("click", () => playNow(grid.key, null));
 })();
 
 const FADE_MS = 1000, SLIDE_MS = 650, CARD_MS = 3000, CONTROLS_MS = 3000, WAIT_MS = 2000, AHEAD = 3;
@@ -1166,33 +1181,58 @@ function panZoom(k, amount) {
   return ways[k % ways.length];
 }
 
-/* For a photo settled in Photo Manager's Pan & Zoom window ("way;x y w h;shape", spec 2.11.2): from the whole photo towards
-   its Close box, as far as the Amount says and never beyond the box.  Gives { origin, zoom } (zoom 1 = keep still), or null
-   when there is nothing for this photo, or it was made for a picture of another shape (since cropped or turned). */
-function towardsClose(text, aspect, amount) {
-  const [way, box, shape] = (text || "").split(";");
-  const b = (box || "").split(" ").map(Number);
-  if (!["in", "out", "still"].includes(way) || b.length !== 4 || !b.every((n) => n >= 0 && n <= 1) || !b[2] || !b[3]) return null;
-  if (!(Math.abs(Number(shape) / aspect - 1) < 0.02)) return null;
-  const at = (from, size) => (size < 0.999 ? Math.min(1, from / (1 - size)) : 0.5) * 100;     // stays put while the box grows to fill
-  const [z] = PAN_AMOUNT[amount] || PAN_AMOUNT.medium;
-  return { origin: `${at(b[0], b[2]).toFixed(2)}% ${at(b[1], b[3]).toFixed(2)}%`,
-    zoom: way === "still" ? 1 : Math.min(1 + z, 1 / Math.max(b[2], b[3])) };
+/* How a photo settled in Photo Manager's Pan & Zoom window moves (spec 2.11.11).  Its "panzoom" value is
+   "way;Close;shape of the photo;Wide" (spec 2.11.2), a box being "left top width height", 0-1 of the photo.
+     strong  exactly as set: from Wide to Close, in the shape of the boxes
+     medium  the same with a little more round it: Wide a fifth larger, Close a fifth larger but never more than half way to
+             the whole width, so that there is always a movement
+     gentle  the whole photo, zoomed a little towards Close and never beyond it
+   Zoom out ("out") is the same backwards; "still" does not move.
+   Gives { shape, origin, from, to } (shape: width / height to crop to, null = the whole photo; from, to: transforms), or
+   null when there is nothing for this photo, or it was made for a picture of another shape (since cropped or turned). */
+function settledMove(text, aspect, amount) {
+  const [way, closeText, made, wideText] = (text || "").split(";");
+  const box = (t) => {
+    const b = (t || "").trim().split(/\s+/).map(Number);
+    return b.length === 4 && b.every((n) => n >= 0 && n <= 1) && b[2] && b[3] ? b : null;
+  };
+  const close = box(closeText), wide = box(wideText);
+  if (!["in", "out", "still"].includes(way) || !close || !(Math.abs(Number(made) / aspect - 1) < 0.02)) return null;
+  const ends = (shape, origin, first, last) => {
+    if (way === "out") [first, last] = [last, first];
+    return { shape, origin, from: first, to: way === "still" ? first : last };
+  };
+  if (amount === "gentle" || !wide) {                 // no Wide: a list written before v88
+    const at = (from, size) => (size < 0.999 ? Math.min(1, from / (1 - size)) : 0.5) * 100;     // stays put while the box grows to fill
+    const zoom = Math.min(1 + (PAN_AMOUNT[amount] || PAN_AMOUNT.medium)[0], 1 / Math.max(close[2], close[3]));
+    return ends(null, `${at(close[0], close[2]).toFixed(2)}% ${at(close[1], close[3]).toFixed(2)}%`, "scale(1)", `scale(${zoom.toFixed(3)})`);
+  }
+  const shape = wide[2] * aspect / wide[3], full = Math.min(1, shape / aspect);      // full: the widest box of this shape
+  const sized = (b, w) => {                           // about the same middle, kept inside the photo
+    const h = Math.min(1, w * aspect / shape), keep = (mid, size) => Math.min(Math.max(mid - size / 2, 0), 1 - size);
+    return [keep(b[0] + b[2] / 2, w), keep(b[1] + b[3] / 2, h), w, h];
+  };
+  const exact = amount === "strong";
+  const first = sized(wide, exact ? wide[2] : Math.min(full, wide[2] * 1.2));
+  const last = sized(close, exact ? close[2] : Math.min(close[2] * 1.2, (close[2] + Math.max(full, close[2])) / 2));
+  const show = (b) => `scale(${(1 / b[2]).toFixed(5)}) translate(${(-100 * b[0]).toFixed(4)}%, ${(-100 * b[1]).toFixed(4)}%)`;
+  return ends(shape, "0 0", show(first), show(last));
 }
 
 const slideshow = {
-  isOpen: false, cat: null, key: null, from: null, opts: null, order: [], at: 0,
+  isOpen: false, aside: false, cat: null, key: null, from: null, opts: null, order: [], at: 0,
   ticket: 0, paused: false, ended: false, timer: 0, remain: null, startedAt: 0, pan: null, video: null,
   lastAlbum: undefined, skips: 0, ready: new Map(), returnTo: -1, lock: null, ctlTimer: 0, cardTimer: 0, infoTimer: 0, waitTimer: 0,
 
-  begin(key, from) {
+  /* over: started from the grid or the Photo screen, so it goes on top of that in the history */
+  begin(key, from, over) {
     const opts = Object.assign({}, SLIDES);
     const set = slideSet(key, from, opts);
     if (!set.items.length) return;
     if (grid.key !== key) grid.build(key);
     showLayer("grid");
     photo.close();
-    Object.assign(this, { isOpen: true, cat: CAT, key, from, opts, paused: false, ended: false, remain: null,
+    Object.assign(this, { isOpen: true, aside: false, cat: CAT, key, from, opts, paused: false, ended: false, remain: null,
       lastAlbum: undefined, skips: 0, ready: new Map(), returnTo: -1 });
     if (opts.order === "shuffle") {
       this.order = shuffled(set.items);
@@ -1206,7 +1246,7 @@ const slideshow = {
       this.at = set.start;
     }
     const state = { v: "show", album: key, photo: from };
-    history.replaceState(state, "");                          // replaces the Slideshow screen: Back returns to the grid
+    if (over) history.pushState(state, ""); else history.replaceState(state, "");       // Back returns to the grid
     shown = state;
     const box = $("show");
     box.classList.remove("off", "paused", "ctl");
@@ -1228,7 +1268,7 @@ const slideshow = {
   stop(keepPlace) {
     if (!this.isOpen) return;
     const last = this.order[this.at];
-    this.isOpen = false;
+    this.isOpen = this.aside = false;
     this.ticket++;
     for (const t of ["timer", "ctlTimer", "cardTimer", "infoTimer", "waitTimer"]) clearTimeout(this[t]);
     this.stopVideo();
@@ -1245,6 +1285,37 @@ const slideshow = {
     $("showWait").hidden = true;
     this.release();
     this.returnTo = keepPlace && this.cat === CAT && grid.key === this.key ? grid.list.indexOf(last) : -1;
+  },
+  /* The Slideshow screen over the slideshow, which waits behind it. */
+  settings() {
+    if (!this.isOpen || this.aside) return;
+    if (!this.ended) this.pause();
+    this.aside = true;
+    this.release();
+    $("show").classList.add("off");
+    $("show").inert = true;
+    go({ v: "slides", album: this.key, photo: Math.max(0, listFor(this.key).indexOf(this.order[this.at])), during: true });
+  },
+  /* Back from it: carries on with the photo that was showing, with any new choices. */
+  carryOn() {
+    this.aside = false;
+    const old = this.opts, now = SLIDES, differ = (names) => names.some((n) => old[n] !== now[n]);
+    const at = Math.max(0, listFor(this.key).indexOf(this.order[this.at]));
+    if (differ(["order", "rating", "videos"]) && slideSet(this.key, at, now).items.length) { this.begin(this.key, at); return; }
+    const again = differ(["time", "transition", "pan", "captions"]);
+    if (!differ(["order", "rating", "videos"])) this.opts = Object.assign({}, now);
+    showLayer("grid");
+    $("grid").inert = true;
+    $("show").classList.remove("off");
+    $("show").inert = false;
+    this.wake();
+    if (this.ended) return;                          // still at "End of slideshow"
+    if (!again) { this.play(); return; }
+    this.paused = false;
+    $("show").classList.remove("paused");
+    this.setPauseButton();
+    this.controls();
+    this.show(this.at, 1);
   },
   close() { if (this.isOpen) history.back(); },     // render() then stops it and returns to the grid
   takeReturn() { const r = this.returnTo; this.returnTo = -1; return r; },
@@ -1337,10 +1408,18 @@ const slideshow = {
     } else {
       media = got.img.cloneNode();
     }
-    slide.append(media);
+    const natural = got.video ? 0 : got.img.naturalWidth / got.img.naturalHeight;
+    const move = got.video || this.transition() !== "kenburns" ? null : settledMove(p[CAT.col.panzoom], natural, this.opts.pan);
+    if (move && move.shape) {                         // shown through a window in the shape of its boxes
+      const crop = el("div", "crop");
+      crop.style.setProperty("--shape", move.shape.toFixed(5));
+      crop.append(media);
+      slide.classList.add("boxed");
+      slide.append(crop);
+    } else slide.append(media);
     this.stopVideo();
     const lines = this.opts.captions ? capLines(p, false) : [];
-    const aspect = got.video ? 0 : got.img.naturalWidth / got.img.naturalHeight;
+    const aspect = move && move.shape || natural;
     const plan = capLayout.plan($("show"), $("showInfo"), lines, aspect, capLayout.safe().top);
     capLayout.setArea(slide, plan);
     this.cur = { slide, lines, aspect, plan };
@@ -1365,13 +1444,9 @@ const slideshow = {
     }
     this.pan = null;
     if (how === "kenburns" && !got.video) {
-      let [a, b] = panZoom(k, this.opts.pan);
-      const close = towardsClose(p[CAT.col.panzoom], aspect, this.opts.pan);
-      if (close) {
-        media.style.transformOrigin = close.origin;
-        [a, b] = ["scale(1)", `scale(${close.zoom.toFixed(3)})`];
-      }
-      this.pan = media.animate([{ transform: a }, { transform: b }], { duration: shownFor + 2 * FADE_MS, easing: "linear", fill: "forwards" });
+      const [a, b] = move ? [move.from, move.to] : panZoom(k, this.opts.pan);
+      if (move) media.style.transformOrigin = move.origin;
+      this.pan = media.animate([{ transform: a }, { transform: b }], { duration: shownFor + 2 * FADE_MS, easing: move && move.shape ? "ease-in-out" : "linear", fill: "forwards" });
       if (this.paused) this.pan.pause();
     }
     await Promise.all(moves.map((m) => m.finished.catch(() => {})));
@@ -1537,6 +1612,7 @@ const slideshow = {
 (function showControls() {
   const box = $("show");
   $("showClose").addEventListener("click", (e) => { e.stopPropagation(); slideshow.close(); });
+  $("showSettings").addEventListener("click", (e) => { e.stopPropagation(); slideshow.settings(); });
   $("showEndClose").addEventListener("click", (e) => { e.stopPropagation(); slideshow.close(); });
   $("showAgain").addEventListener("click", (e) => { e.stopPropagation(); slideshow.again(); });
   $("showPause").addEventListener("click", (e) => { e.stopPropagation(); if (slideshow.paused) slideshow.play(); else slideshow.pause(); });
@@ -1562,7 +1638,7 @@ const slideshow = {
     if (box.classList.contains("ctl") && !slideshow.paused) slideshow.controls(true); else slideshow.controls();
   });
   document.addEventListener("keydown", (e) => {
-    if (!slideshow.isOpen) return;
+    if (!slideshow.isOpen || slideshow.aside) return;
     if (e.key === " " || e.key === "Spacebar") {
       e.preventDefault();
       if (slideshow.ended) slideshow.again(); else if (slideshow.paused) slideshow.play(); else slideshow.pause();
@@ -1572,7 +1648,7 @@ const slideshow = {
     else if (e.key === "Escape") slideshow.close();
   });
   document.addEventListener("visibilitychange", () => {
-    if (!slideshow.isOpen) return;
+    if (!slideshow.isOpen || slideshow.aside) return;
     if (document.visibilityState === "hidden") slideshow.pause();
     else { slideshow.wake(); slideshow.controls(); }
   });

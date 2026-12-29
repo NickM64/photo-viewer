@@ -348,8 +348,30 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.png': 'image/p
   const showCount = () => p.textContent('#showCount');
   const pickS = async (sel, v) => { await p.selectOption(sel, v); await p.waitForTimeout(50); };
   await p.click('#albumList .rows button:has-text("2019 Christmas")');
-  await p.click('#gridPlay');
-  ok('slideshow: Play on the grid opens the Slideshow screen', await vis('slides'));
+  const slides = async () => { await p.evaluate(() => go({ v: 'slides', album: grid.key, photo: null })); await p.waitForTimeout(50); };
+  const controls = async () => { await p.evaluate(() => slideshow.controls()); };
+  await p.click('#gridPlay'); await p.waitForSelector('#showStage .slide img');
+  ok('slideshow: Play starts straight away with the defaults (4 stars)', await showing() && (await showCount()) === '1 of 2', await showCount());
+  await shot('09-show-controls');
+  await p.click('#showSettings'); await p.waitForTimeout(100);
+  ok('slideshow: Settings opens the choices over it, paused', await vis('slides') && !(await showing()) && await p.evaluate(() => slideshow.isOpen && slideshow.paused)
+    && (await p.textContent('#slidesStart')) === 'Play' && (await p.textContent('#slidesCount')) === '2 photos, starting from this photo', await p.textContent('#slidesCount'));
+  await p.click('#slidesStart'); await p.waitForTimeout(100);
+  ok('slideshow: Play carries on with it', await showing() && await p.evaluate(() => !slideshow.paused) && (await showCount()) === '1 of 2');
+  await p.keyboard.press('ArrowRight'); await p.waitForFunction(() => document.getElementById('showCount').textContent === '2 of 2');
+  const onNow = await p.evaluate(() => slideshow.order[slideshow.at]);
+  await controls(); await p.click('#showSettings'); await pickS('#sTime', '8'); await p.goBack(); await p.waitForTimeout(150);
+  ok('slideshow: a new time is used, at the same photo', await showing() && await p.evaluate((i) => slideshow.opts.time === 8 && slideshow.order[slideshow.at] === i && !slideshow.paused, onNow) && (await showCount()) === '2 of 2');
+  await controls(); await p.click('#showSettings'); await pickS('#sRating', '0'); await p.click('#slidesStart'); await p.waitForSelector('#showStage .slide img');
+  ok('slideshow: other photos are chosen, from the same photo', await p.evaluate((i) => slideshow.order[slideshow.at] === i, onNow) && / of 8$/.test(await showCount()), await showCount());
+  await p.keyboard.press('Escape'); await p.waitForTimeout(150);
+  ok('slideshow: one Back is the grid after all that', !(await showing()) && await vis('grid'));
+  await p.evaluate(() => { localStorage.setItem('pv_slides', JSON.stringify({ rating: 5 })); SLIDES = readSlides(); });
+  await p.goBack(); await p.click('#albumList .rows button:has-text("2000 Kodak")'); await p.click('#gridPlay'); await p.waitForTimeout(100);
+  ok('slideshow: nothing to show opens the choices instead', await vis('slides') && await p.evaluate(() => document.getElementById('slidesStart').disabled) && (await p.textContent('#slidesStart')) === 'Start');
+  await p.evaluate(() => { localStorage.removeItem('pv_slides'); SLIDES = readSlides(); });
+  await p.goBack(); await p.waitForTimeout(50); await p.goBack(); await p.click('#albumList .rows button:has-text("2019 Christmas")');
+  await slides();
   const defaults = await p.evaluate(() => ['sTime', 'sTransition', 'sOrder', 'sRating', 'sVideos'].map(i => document.getElementById(i).value).join() + ',' + document.getElementById('sCaptions').checked + ',' + document.getElementById('sRepeat').checked);
   ok('slideshow: defaults are 5 s, fade, as listed, 4 stars, skip videos, captions on, repeat off', defaults === '5,fade,list,4,skip,true,false', defaults);
   ok('slideshow: count for 4 stars or more', (await p.textContent('#slidesCount')) === '2 photos', await p.textContent('#slidesCount'));
@@ -391,8 +413,7 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.png': 'image/p
   // from the Photo screen
   await p.click('#cells .cell:nth-child(4)'); await p.waitForSelector('#stage img:not(.blur)');
   await p.click('#photoPlay');
-  ok('slideshow: Play on the Photo screen starts from that photo', await vis('slides') && (await p.textContent('#slidesCount')).includes('starting from this photo'), await p.textContent('#slidesCount'));
-  await p.click('#slidesStart'); await p.waitForSelector('#showStage .slide img');
+  await p.waitForSelector('#showStage .slide img');
   ok('slideshow: from the Photo screen, at that photo', (await showCount()) === '4 of 8', await showCount());
   await p.keyboard.press('ArrowRight'); await p.waitForFunction(() => document.getElementById('showCount').textContent === '5 of 8');
   await p.goBack(); await p.waitForTimeout(200);
@@ -400,7 +421,7 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.png': 'image/p
   await p.goBack(); await p.waitForTimeout(100);
   ok('slideshow: one more Back is the grid', await vis('grid') && !(await p.evaluate(() => photo.isOpen)));
   // the end, Play again
-  await p.click('#gridPlay'); await pickS('#sRating', '5');
+  await slides(); await pickS('#sRating', '5');
   ok('slideshow: 5 stars', (await p.textContent('#slidesCount')) === '1 photo', await p.textContent('#slidesCount'));
   await p.click('#slidesStart');
   await p.waitForSelector('#showEnd:not([hidden])', { timeout: 7000 });
@@ -413,7 +434,7 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.png': 'image/p
   await p.goBack();
   // a photo missing from OneDrive is passed over; videos skipped or counted
   await p.click('#albumList .rows button:has-text("2019 Cornwall")');
-  await p.click('#gridPlay'); await pickS('#sRating', '0');
+  await slides(); await pickS('#sRating', '0');
   ok('slideshow: videos skipped by default', (await p.textContent('#slidesCount')) === '4 photos', await p.textContent('#slidesCount'));
   await pickS('#sVideos', 'play');
   ok('slideshow: videos counted when played', (await p.textContent('#slidesCount')) === '4 photos, 1 video', await p.textContent('#slidesCount'));
@@ -426,8 +447,7 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.png': 'image/p
   await p.keyboard.press('Escape'); await p.waitForTimeout(150); await p.goBack();
   // all photos: title card when the album changes; shuffle
   await p.click('#albumList .rows button:has-text("All photos")');
-  await p.click('#gridPlay');
-  await p.click('#slidesStart'); await p.waitForSelector('#showStage .slide img');
+  await p.click('#gridPlay'); await p.waitForSelector('#showStage .slide img');
   ok('slideshow: first card is the first album', (await p.textContent('#showCard')) === '2000 Kodak', await p.textContent('#showCard'));
   await p.evaluate(() => { slideshow.pause(); slideshow.show(619, 1); }); await p.waitForFunction(() => document.getElementById('showCount').textContent === '620 of 634');
   await p.waitForTimeout(3300);
@@ -438,7 +458,7 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.png': 'image/p
   await shot('14-show-card');
   await p.keyboard.press('Space');
   await p.keyboard.press('Escape'); await p.waitForTimeout(150);
-  await p.click('#gridPlay');
+  await slides();
   ok('slideshow: the amount choice shows only with Pan & zoom', await p.evaluate(() => document.getElementById('sPanRow').hidden));
   await pickS('#sOrder', 'shuffle'); await pickS('#sTransition', 'kenburns');
   ok('slideshow: amount choice shown, Medium', !(await p.evaluate(() => document.getElementById('sPanRow').hidden)) && (await p.inputValue('#sPan')) === 'medium');
@@ -451,19 +471,46 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.png': 'image/p
   ok('slideshow: Pan & zoom amount Medium (25%) by default', panEnd.startsWith('scale(1.25'), panEnd);
   const small = await p.evaluate(() => [...document.querySelectorAll('select, input:not([type=checkbox])')].filter((e) => parseFloat(getComputedStyle(e).fontSize) < 16).map((e) => e.id));
   ok('no list or box is small enough for an iPhone to zoom the page', !small.length, small.join());
-  // v87: a photo settled in Pan & Zoom goes from the whole photo towards its Close box
-  const close = await p.evaluate(() => [["in;0.5 0.2 0.25 0.25;1.5", 1.5, "medium"], ["out;0 0 0.9 0.9;1.5", 1.5, "strong"], ["still;0.5 0.2 0.25 0.25;1.5", 1.5, "medium"],
-    ["in;0.5 0.2 0.25 0.25;1.5", 0.667, "medium"], ["", 1.5, "medium"], [undefined, 1.5, "medium"], ["in;0.5 x 0.25;1.5", 1.5, "medium"], ["in;0 0 1 1;1.5", 1.5, "gentle"]]
-    .map((a) => { const r = towardsClose(...a); return r && r.origin + " " + r.zoom.toFixed(3); }));
-  ok('slideshow: towards the Close box, not beyond it; still; not for another shape or a bad value', JSON.stringify(close) === JSON.stringify(
-    ["66.67% 26.67% 1.250", "0.00% 0.00% 1.111", "66.67% 26.67% 1.000", null, null, null, null, "50.00% 50.00% 1.000"]), JSON.stringify(close));
-  await p.evaluate(() => { const c = CAT, a = slideshow.cur.aspect; c.col.panzoom = c.data.columns.length; for (const r of c.data.photos) r[c.col.panzoom] = "in;0.5 0.2 0.25 0.25;" + a; slideshow.show(slideshow.at, 1); });
-  await p.waitForFunction(() => { const m = document.querySelector('#showStage .slide:last-child img'); return m && m.style.transformOrigin && slideshow.pan; });
-  const kf = await p.evaluate(() => slideshow.pan.effect.getKeyframes().map((k) => k.transform).join());
-  ok('slideshow: ... from the whole photo', kf === 'scale(1),scale(1.25)', kf);
+  // a photo settled in Pan & Zoom: Strong exactly as set, Medium a little more round it, Gentle the whole photo
+  const moves = await p.evaluate(() => {
+    // where the four corners of the crop are on the photo, from a transform made with origin 0 0
+    const seen = (t) => { const [z, x, y] = t.match(/-?[\d.]+/g).map(Number); return [-x / 100, -y / 100, 1 / z].map((v) => +v.toFixed(3)); };
+    const W = "0.4 0 0.6 0.6", C = "0 0.64 0.36 0.36";                     // a 4:3 photo: from the top right to the bottom left
+    const run = (t, amount, aspect = 4 / 3) => { const m = settledMove(t, aspect, amount); return m && (m.shape ? { shape: +m.shape.toFixed(3), from: seen(m.from), to: seen(m.to) } : m); };
+    return { strong: run(`in;${C};1.333;${W}`, "strong"), medium: run(`in;${C};1.333;${W}`, "medium"), gentle: run(`in;${C};1.333;${W}`, "gentle"),
+      out: run(`out;${C};1.333;${W}`, "strong"), gentleOut: run(`out;${C};1.333;${W}`, "gentle"), still: run(`still;${C};1.333;${W}`, "strong"),
+      small: run("in;0.065 0.065 0.87 0.87;1.333;0 0 1 1", "medium"), tall: run("in;0.4 0.2 0.28125 0.5;1.333;0.3 0 0.5625 1", "medium"),
+      older: run(`in;${C};1.333`, "strong"), none: [run(`in;${C};1.333;${W}`, "strong", 0.75), run("", "strong"), run(undefined, "strong"), run("in;0 x 1;1.333;0 0 1 1", "strong")] };
+  });
+  const is = (name, got, want) => ok('slideshow: ' + name, JSON.stringify(got) === JSON.stringify(want), JSON.stringify(got));
+  is('Strong follows the boxes exactly', moves.strong, { shape: 1.333, from: [0.4, 0, 0.6], to: [0, 0.64, 0.36] });
+  is('Medium shows a fifth more, inside the photo', moves.medium, { shape: 1.333, from: [0.28, 0, 0.72], to: [0, 0.568, 0.432] });
+  is('Gentle keeps to the whole photo', moves.gentle, { shape: null, origin: '0.00% 100.00%', from: 'scale(1)', to: 'scale(1.120)' });
+  is('zoom out is the same backwards', [moves.out, moves.gentleOut.from, moves.gentleOut.to], [{ shape: 1.333, from: [0, 0.64, 0.36], to: [0.4, 0, 0.6] }, 'scale(1.120)', 'scale(1)']);
+  is('Still stays at Wide', [moves.still.from, moves.still.to], [[0.4, 0, 0.6], [0.4, 0, 0.6]]);
+  is('Medium always moves, also when Close is nearly the whole width', [moves.small.from, moves.small.to], [[0, 0, 1], [0.033, 0.033, 0.935]]);
+  is('a portrait crop of a landscape photo is never wider than the photo is high', [moves.tall.shape, moves.tall.from[2]], [0.75, 0.562]);
+  is('a list written before v88 is shown as Gentle, with the amount chosen', moves.older, { shape: null, origin: '0.00% 100.00%', from: 'scale(1)', to: 'scale(1.400)' });
+  is('nothing for another shape or a bad value', moves.none, [null, null, null, null]);
+  // on the screen: the crop is as large as fits, and holds what the box holds
+  const crop = async (amount) => {
+    await p.evaluate((amount) => { const c = CAT, a = slideshow.cur.slide.querySelector('img'), made = a.naturalWidth / a.naturalHeight; c.col.panzoom = c.data.columns.length; slideshow.opts.pan = amount;
+      for (const r of c.data.photos) r[c.col.panzoom] = `in;0 0.64 0.36 0.36;${made};0.4 0 0.6 0.6`; slideshow.show(slideshow.at, 1); }, amount);
+    await p.waitForFunction(() => { const c = document.querySelector('#showStage .slide:last-child img'); return c && c.style.transformOrigin && slideshow.pan; });
+    return p.evaluate(() => { slideshow.pause(); const out = []; for (const t of [0, slideshow.pan.effect.getTiming().duration - 0.01]) { slideshow.pan.currentTime = t; const im = document.querySelector('#showStage .slide:last-child img'), i = im.getBoundingClientRect(), w = im.parentElement.getBoundingClientRect(), s = im.closest('.slide').getBoundingClientRect();
+      out.push({ box: [(w.left - i.left) / i.width, (w.top - i.top) / i.height, w.width / i.width, w.height / i.height].map((v) => +v.toFixed(2)), fits: Math.abs(w.width - s.width) < 1 || Math.abs(w.height - s.height) < 1, inside: w.width <= s.width + 1 && w.height <= s.height + 1 }); } return out; });
+  };
+  const strong = await crop('strong');
+  is('Strong on the screen starts at Wide and ends at Close', strong.map((x) => x.box), [[0.4, 0, 0.6, 0.6], [0, 0.64, 0.36, 0.36]]);
+  ok('slideshow: ... as large as fits', strong.every((x) => x.fits && x.inside), JSON.stringify(strong));
+  await shot('20-show-strong');
+  await p.setViewportSize({ width: 740, height: 340 }); await p.waitForTimeout(300);
+  const turned = await crop('strong');
+  ok('slideshow: ... also with the phone on its side', turned.every((x) => x.fits && x.inside) && turned[1].box.join() === '0,0.64,0.36,0.36', JSON.stringify(turned));
+  await p.setViewportSize({ width: 390, height: 664 }); await p.waitForTimeout(300);
   await p.keyboard.press('Escape'); await p.waitForTimeout(150);
   // a new photo list during a slideshow ends it
-  await p.click('#gridPlay'); await p.click('#slidesStart'); await p.waitForSelector('#showStage .slide img');
+  await p.click('#gridPlay'); await p.waitForSelector('#showStage .slide img');
   await p.evaluate(() => { const old = CAT; useCatalogue(JSON.parse(JSON.stringify(old.data)), catInfo); render(history.state); });
   ok('slideshow: a new photo list ends it, back at the grid', !(await showing()) && await vis('grid'));
   await p.evaluate(() => localStorage.setItem('pv_slides', JSON.stringify({ order: 'list', transition: 'fade' })));
@@ -506,7 +553,7 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.png': 'image/p
   ok('photo: turned upright again, laid out again', (await capOf()) === 'below', await capOf());
   await p.goBack();
   // the slideshow uses the same rules
-  await p.click('#gridPlay'); await pickS('#sRating', '0'); await pickS('#sTransition', 'fade');
+  await slides(); await pickS('#sRating', '0'); await pickS('#sTransition', 'fade');
   await p.click('#slidesStart'); await p.waitForSelector('#showStage .slide img');
   await p.waitForFunction(() => document.getElementById('showInfo').classList.contains('in'));
   const sb = await p.evaluate(() => { const sl = document.querySelector('#showStage .slide'); return { cap: document.getElementById('showInfo').dataset.cap, top: sl.style.top, bottom: sl.style.bottom }; });

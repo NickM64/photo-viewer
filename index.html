@@ -187,6 +187,9 @@
   .slide { display: flex; align-items: center; justify-content: center; overflow: hidden; }
   .slide img, .slide video { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
   .slide video { width: 100%; height: 100%; }
+  .slide.boxed { container-type: size; }
+  .crop { position: relative; overflow: hidden; flex: none; width: min(100cqw, calc(100cqh * var(--shape))); aspect-ratio: var(--shape); }
+  .slide .crop img { position: absolute; left: 0; top: 0; width: 100%; height: auto; max-width: none; max-height: none; }
   #showInfo { z-index: 2; opacity: 0; transition: opacity 0.6s; }
   #showInfo.in { opacity: 1; }
   #showInfo:empty { display: none; }
@@ -313,7 +316,7 @@
 </section>
 
 <section id="slides" class="layer off">
-  <header class="bar"><button class="back" data-back aria-label="Back">&#8249; Back</button><h1>Slideshow</h1></header>
+  <header class="bar"><button class="back" data-back id="slidesBack">&#8249; Back</button><h1>Slideshow</h1></header>
   <form class="body" id="slidesForm" autocomplete="off">
     <label class="fld">Time per photo <select id="sTime">
       <option value="3">3 seconds</option><option value="5">5 seconds</option><option value="8">8 seconds</option>
@@ -321,7 +324,8 @@
     <label class="fld">Transition <select id="sTransition">
       <option value="fade">Fade</option><option value="slide">Slide</option><option value="kenburns">Pan &amp; zoom</option><option value="none">None</option></select></label>
     <label class="fld" id="sPanRow">Pan &amp; zoom amount <select id="sPan">
-      <option value="gentle">Gentle</option><option value="medium">Medium</option><option value="strong">Strong</option></select></label>
+      <option value="gentle">Gentle</option><option value="medium">Medium</option><option value="strong">Strong</option></select>
+      <small>Photos set up in Pan &amp; Zoom: Strong moves exactly as set, Medium shows a little more round it, Gentle keeps to the whole photo.</small></label>
     <label class="fld">Order <select id="sOrder">
       <option value="list">As listed</option><option value="shuffle">Shuffle</option></select></label>
     <label class="fld">Rating <select id="sRating">
@@ -368,7 +372,7 @@
   <div id="showStage"></div>
   <div id="showCard"></div>
   <div id="showInfo" class="capinfo"></div>
-  <div id="showTop"><div id="showProgress"><span></span></div><button id="showClose" aria-label="Close the slideshow">&#10005; Close</button><span class="count" id="showCount"></span><span style="width:76px"></span></div>
+  <div id="showTop"><div id="showProgress"><span></span></div><button id="showClose" aria-label="Close the slideshow">&#10005; Close</button><span class="count" id="showCount"></span><button id="showSettings">Settings</button></div>
   <div id="showCtrl"><button id="showPrev" aria-label="Previous photo">&#8249;</button><button id="showPause" aria-label="Pause">&#10074;&#10074;</button><button id="showNext" aria-label="Next photo">&#8250;</button></div>
   <p id="showPaused">Paused</p>
   <button id="showSound" hidden>&#128264;&#xFE0E; Sound on</button>
@@ -379,7 +383,7 @@
 <div id="safeProbe" aria-hidden="true"></div>
 <div id="notice" hidden role="status"><p id="noticeText"></p><button id="noticeAct" hidden></button><button id="noticeClose" aria-label="Dismiss">OK</button></div>
 
-<script src="config.js?v=0.5.1"></script>
-<script src="app.js?v=0.5.1"></script>
+<script src="config.js?v=0.6.0"></script>
+<script src="app.js?v=0.6.0"></script>
 </body>
 </html>
