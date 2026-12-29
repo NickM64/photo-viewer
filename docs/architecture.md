@@ -1,6 +1,6 @@
 # Photo Viewer – how it is built
 
-**Applies to:** version 0.5.0 (the slideshow follows the Close box, caption spec v87), December 2026.
+**Applies to:** version 0.5.1 (the slideshow follows the Close box, caption spec v87), December 2026.
 **What it must do:** section 2.11 of `docs/caption_spec.md` in the private repository `NickM64/PhotoManagerPrototype`. That specification is the authority; this document explains the code.
 
 ## 1. The pieces
@@ -77,6 +77,7 @@ Each request to OneDrive costs about half a second whatever its size (trial, 13 
 
 ## 5b. The slideshow (spec 2.11.11)
 
+- **Text in lists and boxes is at least 16 px** (`.fld input, .fld select`): below that an iPhone zooms the page in when one is tapped, and the page can stay wider than the screen until the phone is turned.
 - **The choices** are one object, `SLIDES` (`time`, `transition`, `pan`, `order`, `rating`, `captions`, `videos`, `repeat`), kept as `pv_slides`. Defaults: 5 s, Fade, Medium, as listed, 4 stars or more, captions on, videos skipped, no repeat. The *Pan & zoom amount* row (`sPanRow`) shows only with Pan & zoom.
 - **`slideSet(key, from, opts)`** makes the slideshow's list from the grid's list (`listFor(key)`): photos with at least the rating, and videos only when they are to be played. `from` is a position in the grid's list (from the Photo screen); the slideshow starts at the first kept photo at or after it.
 - **The Slideshow screen** (`slidesForm`, state `{ v: "slides", album, photo }`) shows the count with `countText` and greys *Start* when nothing is kept.

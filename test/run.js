@@ -449,6 +449,8 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.png': 'image/p
   ok('slideshow: pan and zoom moves the photo', await p.evaluate(() => !!slideshow.pan && slideshow.pan.playState === 'running'));
   const panEnd = await p.evaluate(() => slideshow.pan.effect.getKeyframes()[1].transform);
   ok('slideshow: Pan & zoom amount Medium (25%) by default', panEnd.startsWith('scale(1.25'), panEnd);
+  const small = await p.evaluate(() => [...document.querySelectorAll('select, input:not([type=checkbox])')].filter((e) => parseFloat(getComputedStyle(e).fontSize) < 16).map((e) => e.id));
+  ok('no list or box is small enough for an iPhone to zoom the page', !small.length, small.join());
   // v87: a photo settled in Pan & Zoom goes from the whole photo towards its Close box
   const close = await p.evaluate(() => [["in;0.5 0.2 0.25 0.25;1.5", 1.5, "medium"], ["out;0 0 0.9 0.9;1.5", 1.5, "strong"], ["still;0.5 0.2 0.25 0.25;1.5", 1.5, "medium"],
     ["in;0.5 0.2 0.25 0.25;1.5", 0.667, "medium"], ["", 1.5, "medium"], [undefined, 1.5, "medium"], ["in;0.5 x 0.25;1.5", 1.5, "medium"], ["in;0 0 1 1;1.5", 1.5, "gentle"]]
